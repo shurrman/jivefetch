@@ -1,6 +1,6 @@
 [package]
 name = "jivefetch"
-version = "0.4.2"
+version = "0.5.0"
 default-run = "jivefetch"
 description = "A local-first media download queue"
 authors = ["JiveFetch contributors"]

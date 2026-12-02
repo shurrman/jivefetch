@@ -79,14 +79,14 @@ describe("UpdatePill", () => {
     expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
   });
 
-  it("warns that a private GitHub release may appear as 404 before opening it", async () => {
+  it("confirms the exact public GitHub release without a stale login warning", async () => {
     const confirm = vi.fn().mockResolvedValue(true);
     const openRelease = vi.fn().mockResolvedValue(undefined);
     await confirmApplicationUpdate({ ...update("available"), component: "jiveFetch" }, confirm, openRelease, {
-      question: "Open the private GitHub release? GitHub may show 404 when signed out.",
+      question: "Open the JiveFetch 2026.12.01 release page on GitHub?",
       title: "JiveFetch update",
     });
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("404"), "JiveFetch update");
+    expect(confirm).toHaveBeenCalledWith(expect.not.stringContaining("404"), "JiveFetch update");
     expect(openRelease).toHaveBeenCalledWith("2026.12.01");
   });
 

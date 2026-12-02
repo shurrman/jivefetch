@@ -161,6 +161,16 @@ yet provide it.
 
 ## Keep the engines current
 
+JiveFetch `0.5.0` checks its own version plus `yt-dlp` and FFmpeg at startup. A green
+**Update** button appears only when a newer version is confirmed. For Homebrew-managed
+engines, JiveFetch can run the exact package upgrade after confirmation and then asks
+whether to restart. It refuses to mutate an engine while a download engine is in use.
+
+For standalone, Windows Package Manager, or Linux distribution installations, use the
+original package manager below and restart JiveFetch. JiveFetch does not run `sudo`, guess
+ownership, or roll back package-manager changes. The JiveFetch application update opens
+the exact public GitHub release page.
+
 - Homebrew: `brew upgrade yt-dlp ffmpeg deno`
 - Windows Package Manager: `winget upgrade --id yt-dlp.yt-dlp --exact` and
   `winget upgrade --id Gyan.FFmpeg --exact`
@@ -168,7 +178,7 @@ yet provide it.
 - Official standalone `yt-dlp`: `sudo yt-dlp -U`
 - Distribution packages: update them through the distribution package manager.
 
-Restart JiveFetch after an engine update so it detects the new version.
+Restart JiveFetch after a manual engine update so it detects the new version.
 
 ## Official references
 

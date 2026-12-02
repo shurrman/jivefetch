@@ -64,10 +64,20 @@ Structured diagnostics 只保留一个最大 2 MiB 的当前文件和一个 rota
 
 ## 8. Engine 与应用更新
 
-Engine 更新使用 fixed compatibility、declared upstream、signed manifest、hash、staging、
-bounded health check、atomic activation 和 rollback；未完整验证的 binary 绝不执行。
+`0.5.0` 的应用检查只从一个 fixed HTTPS origin 读取小型 schema-versioned 文档，
+并严格限制 timeout、响应大小、redirect 与 semantic version。公开 GitHub release URL
+在本地构造，metadata 不能注入 download 或 navigation URL。
 
-应用更新与 engine 更新使用独立 trust path。
+当前 engine 更新只允许 Homebrew ownership 已被证明的 binary。Rust 仅选择固定的
+`brew upgrade yt-dlp` 或 `brew upgrade ffmpeg` 参数列表，不使用 shell、UI 提供的
+executable/formula、`sudo`，也不猜测 package manager。操作有界并位于 scheduler
+maintenance barrier 后，只有 discovery 确认实际安装的 target version 才成功。
+JiveFetch 不承诺回滚外部 package manager 的状态。
+
+未来 managed sidecar 使用独立 trust path：declared upstream、compatibility range、
+signed manifest、hash/license metadata、bounded staging/health check、atomic activation
+和 retained known-good version。未完整验证的 managed binary 不会执行。Signed
+platform/Tauri 应用替换也与 release-page 检查和 engine 更新相互独立。
 
 ## 9. 默认隐私策略
 

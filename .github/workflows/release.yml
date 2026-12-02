@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: native-release-${{ github.ref }}
@@ -16,6 +16,8 @@ jobs:
   create-release:
     name: Create draft release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -46,6 +48,8 @@ jobs:
     needs: create-release
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +92,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Run frontend tests
+        run: npm test -- --run
+
       - name: Verify source
         run: npm run check
 
@@ -98,7 +105,7 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets
 
       - name: Build native packages
         run: npm run tauri -- build --bundles "${{ matrix.bundles }}"
@@ -118,6 +125,21 @@ jobs:
               find src-tauri/target/release/bundle -type f \( -name '*.msi' -o -name '*-setup.exe' \) -exec cp '{}' release-assets/ \;
               ;;
           esac
+          node - <<'NODE'
+          const { readdirSync } = require("node:fs");
+          const names = readdirSync("release-assets");
+          const expected = process.env.RUNNER_OS === "Linux"
+            ? [/\.AppImage$/, /\.deb$/]
+            : process.env.RUNNER_OS === "macOS"
+              ? [/\.dmg$/]
+              : [/\.msi$/, /-setup\.exe$/];
+          for (const pattern of expected) {
+            const matches = names.filter((name) => pattern.test(name));
+            if (matches.length !== 1) {
+              throw new Error(`${process.env.RUNNER_OS}: expected one ${pattern}, found ${matches.length}: ${names.join(", ")}`);
+            }
+          }
+          NODE
           node scripts/checksum-assets.mjs \
             release-assets \
             "SHA256SUMS-${RUNNER_OS}-${RUNNER_ARCH}.txt"
@@ -130,12 +152,102 @@ jobs:
         run: gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
 
   publish-release:
-    name: Publish pre-release
+    name: Publish Latest private preview
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - name: Verify complete package set
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+          node - "$RUNNER_TEMP/assets.txt" <<'NODE'
+          const { readFileSync } = require("node:fs");
+          const names = readFileSync(process.argv[2], "utf8").trim().split(/\r?\n/).filter(Boolean);
+          const expectations = [
+            [/\.AppImage$/, 1],
+            [/\.deb$/, 1],
+            [/\.dmg$/, 1],
+            [/\.msi$/, 1],
+            [/-setup\.exe$/, 1],
+            [/^SHA256SUMS-.*\.txt$/, 3],
+          ];
+          for (const [pattern, count] of expectations) {
+            const actual = names.filter((name) => pattern.test(name)).length;
+            if (actual !== count) throw new Error(`expected ${count} ${pattern}, found ${actual}: ${names.join(", ")}`);
+          }
+          NODE
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
+
+  deploy-pages:
+    name: Publish bounded update metadata
+    needs: publish-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+
+      - name: Read published release metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME")"
+          test "$(jq -r '.draft' <<< "$release_json")" = "false"
+          test "$(jq -r '.prerelease' <<< "$release_json")" = "false"
+          test "$(jq -r '.tag_name' <<< "$release_json")" = "$GITHUB_REF_NAME"
+          published_at="$(jq -r '.published_at' <<< "$release_json")"
+          test -n "$published_at"
+          test "$published_at" != "null"
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p pages
+          jq -n --compact-output \
+            --arg version "$version" \
+            --arg publishedAt "$published_at" \
+            '{schemaVersion: 1, version: $version, publishedAt: $publishedAt}' \
+            > pages/latest.json
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: pages
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+      - name: Verify public metadata
+        shell: bash
+        run: |
+          expected_version="${GITHUB_REF_NAME#v}"
+          endpoint="https://shurrman.github.io/jivefetch/latest.json"
+          for attempt in $(seq 1 12); do
+            status="$(curl --silent --show-error --output "$RUNNER_TEMP/latest.json" \
+              --write-out '%{http_code}' --max-time 10 "$endpoint" || true)"
+            if test "$status" = "200" && jq -e \
+              --arg version "$expected_version" \
+              '.schemaVersion == 1 and .version == $version and (.publishedAt | type == "string" and length > 0)' \
+              "$RUNNER_TEMP/latest.json" >/dev/null; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Public metadata did not converge to $expected_version" >&2
+          exit 1

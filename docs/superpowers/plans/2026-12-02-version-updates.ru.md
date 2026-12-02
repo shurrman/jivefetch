@@ -28,7 +28,7 @@
 - Если раньше Homebrew в `PATH` найден другой binary, auto-update не предлагается.
 - Oversized/malformed/redirected/downgrade/foreign-host metadata безопасно отклоняется.
 - Exit или потеря сети завершает только owned update tree; mutation не повторяется после запуска.
-- Перед приватным release объясняется, что без GitHub login возможен `404`.
+- Перед публичным release подтверждается точная страница JiveFetch без устаревшего предупреждения о GitHub login.
 
 ---
 
@@ -85,7 +85,7 @@
 
 **Интерфейс:** accessible pill для checking/current/available/updating/updated/error/retry.
 
-- [ ] Добавить Vitest/jsdom/Testing Library и failing-тесты состояний, трёх языков, GitHub `404` warning, Homebrew no-rollback и отдельного restart.
+- [ ] Добавить Vitest/jsdom/Testing Library и failing-тесты состояний, трёх языков, точного подтверждения публичного release, Homebrew no-rollback и отдельного restart.
 - [ ] Получить ожидаемый RED через `npm test -- --run`.
 - [ ] Реализовать component/API/startup check без блокировки существующих refresh.
 - [ ] Добавить EN/RU/简体中文 строки и сохранить уже подготовленное уточнение browser-cookie ошибки.

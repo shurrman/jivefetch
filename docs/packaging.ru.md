@@ -52,10 +52,18 @@ package upgrade tests.
 
 ## 6. Получение и обновление движков
 
-Выбрать allowed target/version; скачать в staging с limits; проверить manifest signature
-и hash; безопасно unpack без traversal/symlink escape; проверить names/permissions;
-bounded `--version` probe; atomic move в immutable version; activate; сохранить previous;
-rollback при failure. Не ставить вне compatibility range.
+Версия `0.5.0` не включает и не управляет бинарниками движков. Она может обновить только
+системный `yt-dlp` или FFmpeg, владение которым доказано Homebrew: после явного
+подтверждения пользователя, фиксированным allowlisted argument vector и только при
+простаивающих загрузках. Приложение не использует `sudo`, не угадывает другой package
+manager и не обещает rollback Homebrew. Для остальных установок остаётся ручное
+обновление через документированный package manager.
+
+Будущий managed-sidecar flow: выбрать allowed target/version; скачать в staging с
+limits; проверить manifest signature и hash; безопасно unpack без traversal/symlink
+escape; проверить names/permissions; bounded `--version` probe; atomic move в immutable
+version; activate; сохранить previous; rollback при failure. Не ставить вне
+compatibility range.
 
 ## 7. Licensing gate
 
@@ -71,9 +79,11 @@ Pin toolchains/lockfiles/actions SHA,
 ## 9. Release gates
 
 До готовности application signing, notarization, лицензирования managed sidecars и
-остальных release gates успешно собранные версии публикуются как GitHub pre-release.
-Unsigned/unnotarized artifacts явно обозначаются без заявления production support.
-Полноценный поддерживаемый production-релиз обязан пройти все gate ниже.
+остальных release gates успешно собранные версии по умолчанию публикуются как GitHub
+pre-release. Явно одобренный пользователем private preview можно назначить Latest после
+успешного native CI, если notes явно обозначают unsigned/unnotarized artifacts и не
+заявляют production support. Полноценный поддерживаемый production-релиз обязан пройти
+все gate ниже.
 
 Описание GitHub release содержит English, Русский и 简体中文 как секции одной страницы.
 Переключатель языков использует абсолютные URL страницы конкретного tag с anchors, а не

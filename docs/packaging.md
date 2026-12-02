@@ -95,7 +95,14 @@ cross-compiled binary alone is not sufficient evidence.
 
 ## 6. Engine acquisition and updates
 
-The release pipeline produces or consumes a signed engine manifest. Activation flow:
+Version `0.5.0` does not bundle or manage engine binaries. It can update only a
+Homebrew-owned system `yt-dlp` or FFmpeg installation through a fixed allowlisted
+argument vector, after explicit user confirmation and while downloads are idle. It does
+not use `sudo`, guess another package manager, or promise rollback of Homebrew state.
+Other installations remain a documented manual package-manager operation.
+
+The future managed-sidecar pipeline produces or consumes a signed engine manifest.
+Activation flow:
 
 1. choose an allowed target/version;
 2. download with size and timeout limits to staging;
@@ -139,9 +146,10 @@ still requires the exact-binary review in [Licensing](licensing.md).
 ## 9. Release gates
 
 Until application signing, notarization, managed-sidecar licensing, and the remaining
-release gates are complete, successfully built versions are published as GitHub
-pre-releases. Unsigned/unnotarized assets must be called out explicitly and must not
-claim production support. A fully supported production release must satisfy every gate
+release gates are complete, successfully built versions are GitHub pre-releases by
+default. An explicitly user-approved private preview may be marked Latest after native
+CI passes, provided its notes clearly identify unsigned/unnotarized assets and make no
+production-support claim. A fully supported production release must satisfy every gate
 below.
 
 GitHub release descriptions embed English, Russian, and Simplified Chinese as in-page

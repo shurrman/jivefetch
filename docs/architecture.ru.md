@@ -60,6 +60,14 @@ pause/resume/stop/retry/remove, reorder, update limits и snapshot. Каждая
 фиксирует transition и только затем публикует versioned event. При конфликте UI получает
 текущую revision.
 
+Отдельные update-команды `check_updates`, `update_engine`, `open_app_release` и
+`restart_application` проходят через Rust-owned coordinator. Он читает bounded metadata
+только с fixed origin, обновляет обнаруженные версии движков и разрешает только
+allowlisted provider operations. Обновление движка входит в scheduler maintenance
+barrier до probe/process launch и выходит только после повторного обнаружения реально
+установленного binary. React лишь отображает состояние и не строит команды, не выбирает
+executable и не решает, простаивают ли загрузки.
+
 Events имеют монотонный sequence number в пределах экземпляра БД. При gap или reconnect
 React запрашивает snapshot, а не угадывает состояние. Частые progress events объединяются;
 durable checkpoints записываются реже и на границах phase.

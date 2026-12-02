@@ -86,6 +86,10 @@ Tauri commands express user intent, not database mutations:
 - `reorder_queue(task_ids, expected_queue_revision)`
 - `update_limits(request)`
 - `get_snapshot(cursor)`
+- `check_updates()`
+- `update_engine(engine)`
+- `open_app_release()`
+- `restart_application()`
 
 Each mutating command carries an idempotency key and an expected revision. The Rust
 application service validates the command, commits the transition, and only then
@@ -95,6 +99,13 @@ Events contain a monotonic sequence number scoped to a database instance. On a g
 or webview reconnect, React requests a new snapshot rather than guessing missing
 state. High-frequency progress is coalesced for UI delivery; durable checkpoints are
 stored at a slower bounded cadence and at phase boundaries.
+
+The update coordinator is another Rust-owned application service. It fetches bounded
+fixed-origin metadata for the application, refreshes discovered engine versions, and
+permits only allowlisted provider operations. Engine updates enter a scheduler
+maintenance barrier before probing or process launch and leave it only after the actual
+installed binary has been rediscovered. React renders the resulting state but never
+constructs commands, selects executables, or decides whether downloads are idle.
 
 ## 5. Persistence model
 

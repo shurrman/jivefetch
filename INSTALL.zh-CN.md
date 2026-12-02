@@ -151,6 +151,14 @@ Firefox。长期解决方案是使用 Developer ID 签名并经过 notarization 
 
 ## 保持下载引擎为最新版本
 
+JiveFetch `0.5.0` 启动时会检查自身、`yt-dlp` 与 FFmpeg 的版本。只有确认存在新版本时，
+才会显示绿色的**更新**按钮。对于由 Homebrew 管理的引擎，JiveFetch 会在确认后运行准确
+的软件包升级命令，并单独询问是否重启。下载引擎正在使用时不会进行修改。
+
+独立安装、Windows Package Manager 或 Linux 发行版软件包必须使用原软件包管理器更新，
+随后重启 JiveFetch。应用不会运行 `sudo`、猜测 binary 所属关系或回滚软件包管理器更改。
+JiveFetch 自身的更新会打开准确的公开 GitHub 发布页面。
+
 - Homebrew：`brew upgrade yt-dlp ffmpeg deno`
 - Windows Package Manager：`winget upgrade --id yt-dlp.yt-dlp --exact` 和
   `winget upgrade --id Gyan.FFmpeg --exact`
@@ -158,7 +166,7 @@ Firefox。长期解决方案是使用 Developer ID 签名并经过 notarization 
 - 官方 standalone `yt-dlp`：`sudo yt-dlp -U`
 - 发行版软件包：通过发行版的软件包管理器进行更新。
 
-更新下载引擎后请重启 JiveFetch，以便应用检测新版本。
+手动更新下载引擎后请重启 JiveFetch，以便应用检测新版本。
 
 ## 官方参考资料
 

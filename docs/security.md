@@ -137,16 +137,23 @@ requires a non-empty regular file, and only then asks the OS to use its default 
 
 ## 8. Engine and application updates
 
-- Pin an engine compatibility range and source artifacts only from declared upstreams.
-- Distribute a signed manifest containing version, target triple, size, hash, source,
-  and license metadata.
-- Verify manifest signature and artifact hash before installation.
-- Download to a staging path, fsync as appropriate, set permissions, run a bounded
-  version check, then activate atomically.
-- Retain a known-good prior version and roll back after failed health checks.
-- Never execute a partially downloaded or unverified file.
-- Application updates use the platform/Tauri signing mechanism and cannot be replaced
-  by the engine updater.
+The `0.5.0` application check reads a small schema-versioned document from one fixed
+HTTPS origin with strict timeout, response-size, redirect, and semantic-version limits.
+The public GitHub release URL is constructed locally; remote metadata cannot inject a
+download or navigation URL.
+
+Current engine updates apply only to binaries whose Homebrew ownership is proven. Rust
+selects the fixed `brew upgrade yt-dlp` or `brew upgrade ffmpeg` argument vector, never a
+shell command, UI-provided executable/formula, `sudo`, or guessed package manager. The
+operation is bounded, runs behind the scheduler maintenance barrier, and succeeds only
+after discovery confirms the actual installed target version. JiveFetch does not claim
+rollback of external package-manager state.
+
+Future managed sidecars remain a separate trust path: declared upstreams, compatibility
+range, signed manifest, hash and license metadata, bounded staging and health check,
+atomic activation, and a retained known-good version. A partial or unverified managed
+binary is never executed. Signed platform/Tauri application replacement is likewise
+separate from both the release-page check and engine updates.
 
 ## 9. Privacy defaults
 

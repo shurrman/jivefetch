@@ -6,6 +6,39 @@ This file records validated project-level changes and before/after metrics.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-03
+
+### Added
+
+- Non-blocking startup checks for JiveFetch, `yt-dlp`, and FFmpeg with in-pill
+  **Update** and **Retry** actions in EN/RU/简体中文.
+- Fixed-origin public release metadata for application versions. JiveFetch validates a
+  strict semantic version and constructs the public GitHub release URL locally.
+- Confirmed Homebrew upgrades for owned `yt-dlp` and FFmpeg installations, followed by
+  engine rediscovery and a separate restart choice.
+- Frontend tests for update states, three locales, exact public release navigation,
+  package-manager rollback warnings, and restart confirmation.
+
+### Safety
+
+- One scheduler maintenance barrier prevents format probes, queued dispatch, active
+  engine processes, and package mutation from overlapping.
+- Update commands are typed argument vectors limited to `brew upgrade yt-dlp` and
+  `brew upgrade ffmpeg`; they use no shell or `sudo`, cap output, enforce timeouts, and
+  terminate only the JiveFetch-owned process tree on shutdown.
+- Automatic mutation is offered only after canonical Homebrew ownership checks. Other
+  installations receive manual package-manager guidance.
+- A provider failure triggers rediscovery of the real installed version before the UI
+  reports success or failure.
+
+### Metrics
+
+- Update-aware header components: 0 -> 3; automatic package providers: 0 -> 1
+  (Homebrew-managed `yt-dlp` and FFmpeg).
+- Frontend tests: 0 -> 12. Rust unit tests: 34 -> 52, plus the owned-process-tree
+  integration test and one opt-in real-engine smoke.
+- Release state: matching `0.5.0` package, Cargo, Tauri, documentation, and tag versions.
+
 ## 0.4.2 - 2026-09-06
 
 ### Added

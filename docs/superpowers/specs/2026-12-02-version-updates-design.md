@@ -18,7 +18,7 @@ browser-cookie error clarification is included in the same release.
 - Run non-blocking version checks shortly after startup.
 - Keep the current installed version visible while a check is running.
 - Show **Update** only when a strictly newer version is known.
-- Open the exact private GitHub release for a JiveFetch update.
+- Open the exact public GitHub release for a JiveFetch update.
 - Support confirmed automatic engine updates when their installation provider
   is recognized and can be invoked safely.
 - Recheck the installed engine version after an update.
@@ -30,8 +30,7 @@ browser-cookie error clarification is included in the same release.
 ## Non-goals
 
 - JiveFetch will not replace its own installed application bundle in `0.5.0`.
-- The application will not contain a GitHub token or access the private Releases
-  API directly.
+- The application will not contain a GitHub token or call the Releases API directly.
 - This release will not introduce signed managed sidecars, an engine download
   CDN, privileged installers, `sudo`, or rollback of package-manager changes.
 - Unsupported installation methods will not be guessed or mutated.
@@ -138,8 +137,8 @@ repository plan cannot publish a public Pages site, release publication pauses
 until another public metadata endpoint is explicitly approved; no private token
 is placed in the application.
 
-Because the repository is private, the confirmation explains that the release
-page requires an active GitHub sign-in and can otherwise appear as `404`.
+Because the repository is public, the confirmation names the exact release page without
+an obsolete login or `404` warning.
 
 ## Homebrew behavior
 
@@ -192,8 +191,7 @@ provider-specific tests exist.
 ## Security and privacy
 
 - No GitHub credential is stored or transmitted by JiveFetch.
-- The public metadata contains no private repository content beyond an already
-  published version number and timestamp.
+- The public metadata contains only an already published version number and timestamp.
 - Network checks send no media URL, cookie selection, browser profile, queue
   data, output path, or device identifier.
 - The application release URL uses a fixed origin and a validated version, so

@@ -50,9 +50,15 @@ checksum 的临时[未签名版本安装步骤](macos-installation.zh-CN.md)。
 
 ## 6. Engine 获取与更新
 
-选择 allowed target/version；带限制下载到 staging；验证 manifest signature 与 hash；
-安全解包且防 traversal/symlink escape；检查名称和权限；运行有界 `--version` probe；
-原子移动到不可变版本目录；激活并保留 previous；失败自动 rollback。不得越过 compatibility。
+`0.5.0` 不捆绑或管理 engine binary。它只能在用户明确确认且下载空闲时，以固定
+allowlisted 参数列表更新 Homebrew-owned 系统 `yt-dlp` 或 FFmpeg。应用不使用
+`sudo`，不猜测其他 package manager，也不承诺回滚 Homebrew 状态。其他安装仍需按
+文档通过 package manager 手动更新。
+
+未来 managed-sidecar flow：选择 allowed target/version；带限制下载到 staging；验证
+manifest signature 与 hash；安全解包且防 traversal/symlink escape；检查名称和权限；
+运行有界 `--version` probe；原子移动到不可变版本目录；激活并保留 previous；失败自动
+rollback。不得越过 compatibility。
 
 ## 7. 许可证 gate
 
@@ -67,9 +73,9 @@ lockfile/Actions SHA，最小 CI 权限，生成 SBOM、checksum 和 provenance�
 ## 9. 发布 gate
 
 在 application signing、notarization、managed sidecar 许可及其余 release gate 完成前，
-成功构建的版本会作为 GitHub pre-release 发布。未签名/未 notarize 的 artifact 必须明确
-说明，并且不得宣称 production support。完整支持的 production release 必须通过以下全部
-gate。
+成功构建的版本默认作为 GitHub pre-release 发布。经用户明确批准的 private preview 可在
+native CI 成功后标记为 Latest，前提是 notes 明确说明 unsigned/unnotarized artifact，且不
+宣称 production support。完整支持的 production release 必须通过以下全部 gate。
 
 GitHub release 描述在同一页面嵌入 English、Русский 和简体中文三个部分。语言导航使用
 具体 tag 页面的绝对 URL 加 section anchor，而不是相对于多版本列表的 anchor，因此切换

@@ -4,6 +4,38 @@
 
 ## 尚未发布
 
+## 0.5.0 - 2026-12-03
+
+### 新增
+
+- 启动时以非阻塞方式检查 JiveFetch、`yt-dlp` 与 FFmpeg，并在三个语言版本的版本胶囊内
+  提供**更新**和**重试**操作。
+- 应用版本使用固定来源的公共 metadata。JiveFetch 验证严格 semantic version，并在本地
+  构造公开 GitHub 发布 URL。
+- 对确认属于 Homebrew 的 `yt-dlp` 与 FFmpeg 提供需确认的升级；完成后重新发现引擎，
+  并单独询问是否重启。
+- 新增 frontend 测试，覆盖更新状态、三种语言、准确的公开 release 导航、软件包管理器
+  无法 rollback 的警告以及重启确认。
+
+### 安全
+
+- 单一 scheduler maintenance barrier 防止格式 probe、队列 dispatch、活动引擎进程与
+  软件包修改相互重叠。
+- 更新命令是类型化参数向量，仅允许 `brew upgrade yt-dlp` 与
+  `brew upgrade ffmpeg`；不使用 shell 或 `sudo`，限制输出和时间，并在退出时只终止
+  JiveFetch 所拥有的进程树。
+- 只有通过 canonical Homebrew 所有权检查后才提供自动修改；其他安装方式显示手动
+  软件包管理器说明。
+- Provider 失败后会重新发现实际安装版本，再向 UI 报告成功或失败。
+
+### 指标
+
+- 支持更新的 header 组件：0 -> 3；自动 package provider：0 -> 1（Homebrew 管理的
+  `yt-dlp` 与 FFmpeg）。
+- Frontend 测试：0 -> 12；Rust unit 测试：34 -> 52，另有 owned-process-tree integration
+  test 和一个 opt-in real-engine smoke。
+- Package、Cargo、Tauri、文档与 tag 版本统一为 `0.5.0`。
+
 ## 0.4.2 - 2026-09-06
 
 ### 新增

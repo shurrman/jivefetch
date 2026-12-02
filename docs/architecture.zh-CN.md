@@ -52,6 +52,13 @@ Tauri 命令表达用户意图：probe、单个/批量 enqueue、pause/resume/st
 reorder、limits 和 snapshot。每个写命令包含 idempotency key 与预期 revision。
 Rust service 校验并提交转换后才发送 versioned event；冲突返回当前 revision。
 
+独立的 `check_updates`、`update_engine`、`open_app_release` 与
+`restart_application` 命令由 Rust-owned coordinator 处理。它只从 fixed origin
+读取有大小和时间限制的 metadata，刷新已发现的 engine 版本，并只允许 allowlisted
+provider operation。Engine 更新在 probe 或 process launch 前进入 scheduler maintenance
+barrier，直到重新发现实际安装的 binary 后才退出。React 只展示状态，不构造命令、
+选择 executable，也不判断下载是否空闲。
+
 事件在数据库实例内有单调 sequence number。发现缺口或 webview 重连时 React 重新
 请求 snapshot，不猜状态。高频 progress 会合并，durable checkpoint 仅按有限频率
 和 phase 边界写入。

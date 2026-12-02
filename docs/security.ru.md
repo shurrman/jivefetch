@@ -66,9 +66,23 @@ lines, media URLs, browser profile paths, cookies и output paths в них не
 
 ## 8. Обновления engine и приложения
 
-Pinned compatibility, declared upstream, signed manifest, hash, staging, bounded health
-check, atomic activation и rollback. Не выполнять partial/unverified binary. App update
-и engine update имеют разные trust paths.
+Проверка приложения в `0.5.0` читает маленький schema-versioned документ только с одного
+fixed HTTPS origin, ограничивая timeout, размер ответа, redirects и semantic version.
+URL публичного GitHub-релиза строится локально: metadata не может подставить download или
+navigation URL.
+
+Текущие обновления движков разрешены только для binary с доказанным владением Homebrew.
+Rust выбирает фиксированный argument vector `brew upgrade yt-dlp` или
+`brew upgrade ffmpeg`, без shell, executable/formula из UI, `sudo` и угадывания package
+manager. Операция bounded, выполняется под scheduler maintenance barrier и считается
+успешной только после discovery фактически установленной target version. JiveFetch не
+обещает rollback состояния внешнего package manager.
+
+Будущие managed sidecars остаются отдельным trust path: declared upstream,
+compatibility range, signed manifest, hash/license metadata, bounded staging/health
+check, atomic activation и retained known-good version. Partial/unverified managed binary
+не запускается. Signed platform/Tauri replacement приложения также отделён от проверки
+release page и обновления движков.
 
 ## 9. Privacy defaults
 

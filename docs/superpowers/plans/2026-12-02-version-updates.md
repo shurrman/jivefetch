@@ -28,7 +28,7 @@
 - A non-Homebrew binary precedes Homebrew in `PATH`: no automatic update action may be offered for that engine.
 - Pages or Formula API returns oversized, malformed, redirected, downgraded, or foreign-host metadata: the check fails quietly without constructing an unsafe URL.
 - The app exits or the network disappears during `brew upgrade`: only the owned update tree is terminated, and the next launch rediscovers rather than replaying mutation.
-- A private release page is opened while GitHub is signed out: the confirmation must warn that GitHub may show `404`.
+- A public release page is opened: the confirmation must name the exact JiveFetch release without a stale login warning.
 
 ---
 
@@ -128,7 +128,7 @@
 - Consumes: Task 4 commands and Task 1 camelCase update state.
 - Produces: accessible in-pill `UpdatePill` with checking/current/available/updating/updated/error/retry states.
 
-- [ ] **Step 1: Add Vitest/jsdom/Testing Library and failing tests** for all pill states, green Update visibility only when available, disabled updating state, Retry transition, three locale labels, private-GitHub `404` warning, Homebrew no-rollback confirmation, and separate restart confirmation.
+- [ ] **Step 1: Add Vitest/jsdom/Testing Library and failing tests** for all pill states, green Update visibility only when available, disabled updating state, Retry transition, three locale labels, exact public-release confirmation, Homebrew no-rollback confirmation, and separate restart confirmation.
 - [ ] **Step 2: Run** `npm test -- --run`; **Expected:** failing tests because `UpdatePill` and API bindings are absent.
 - [ ] **Step 3: Implement** API/types/component and integrate startup check without blocking existing engine/task refresh; preserve installed versions during checking and keep failures non-blocking.
 - [ ] **Step 4: Add all EN/RU/简体中文 strings**, including the pre-existing browser-cookie clarification already present in the worktree.

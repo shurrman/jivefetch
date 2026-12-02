@@ -1,7 +1,7 @@
 {
   "name": "jivefetch",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "test": "vitest",
     "check": "npm run build && npm run check:docs && npm run check:release-notes && npm run check:secrets",
     "check:docs": "node scripts/check-docs.mjs",
-    "check:release-notes": "node scripts/render-release-notes.mjs docs/releases/v0.4.2.md shurrman/jivefetch v0.4.2 --check",
+    "check:release-notes": "node scripts/render-release-notes.mjs docs/releases/v0.5.0.md shurrman/jivefetch v0.5.0 --check",
     "check:secrets": "node scripts/check-secrets.mjs",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri"

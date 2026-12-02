@@ -21,6 +21,8 @@ Deno for current YouTube support.
 - When removing a queue item, choose whether its verified final file and
   JiveFetch-managed partial files should also be deleted from disk.
 - Optional authentication with cookies from a selected browser.
+- Startup checks for JiveFetch, `yt-dlp`, and FFmpeg updates. Homebrew-managed engines
+  can be upgraded after confirmation; other installations receive manual guidance.
 - Configurable download folder and system, light, or dark theme.
 - English, Russian, and Simplified Chinese interface; English is the first-run default.
 

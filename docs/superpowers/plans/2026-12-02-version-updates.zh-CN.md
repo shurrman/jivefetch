@@ -28,7 +28,7 @@
 - PATH 中更早出现非 Homebrew binary 时，不得提供自动更新。
 - oversized/malformed/redirected/downgrade/foreign-host metadata 必须安全失败。
 - 退出或断网时只终止 owned update tree；下次启动不得重复 mutation。
-- 打开私有 Release 前提示：未登录 GitHub 可能显示 `404`。
+- 打开公开 Release 前确认准确的 JiveFetch 页面，不显示过时的登录警告。
 
 ---
 
@@ -85,7 +85,7 @@
 
 **接口：** 支持 checking/current/available/updating/updated/error/retry 的 accessible pill。
 
-- [ ] 增加 Vitest/jsdom/Testing Library，先写全部状态、三语言、GitHub `404` warning、Homebrew no-rollback、单独 restart 的 failing tests。
+- [ ] 增加 Vitest/jsdom/Testing Library，先写全部状态、三语言、准确的公开 release 确认、Homebrew no-rollback、单独 restart 的 failing tests。
 - [ ] 运行 `npm test -- --run`，确认 RED。
 - [ ] 实现 component/API/startup check，不阻塞现有 refresh。
 - [ ] 添加全部 EN/RU/简体中文字符串，并保留已准备的 browser-cookie 错误修订。
