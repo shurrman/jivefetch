@@ -11,6 +11,7 @@ pub mod model;
 pub mod process_supervisor;
 pub mod scheduler;
 pub mod storage;
+pub mod update;
 
 use error::{InputError, UserFacingError};
 use model::{AppSettings, EngineStatus, MediaProbe, QueueTask};
