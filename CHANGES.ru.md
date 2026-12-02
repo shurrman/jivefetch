@@ -40,6 +40,8 @@
 - Frontend-тесты: 0 -> 12. Rust unit-тесты: 34 -> 55 плюс integration test владения
   process tree и один opt-in real-engine smoke.
 - Находки NPM audit: 2 high -> 0 после обновления build-only зависимости Vite.
+- Транзитивная Rust runtime-зависимость `cookie` обновлена с 0.18.2 до исправленной
+  версии 0.18.3.
 - Версии package, Cargo, Tauri, документации и tag синхронизированы на `0.5.0`.
 
 ## 0.4.2 - 2026-09-06

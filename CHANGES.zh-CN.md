@@ -39,6 +39,7 @@
 - Frontend 测试：0 -> 12；Rust unit 测试：34 -> 55，另有 owned-process-tree integration
   test 和一个 opt-in real-engine smoke。
 - NPM audit：更新仅用于构建的 Vite 依赖后，2 个 high -> 0。
+- 传递式 Rust runtime 依赖 `cookie` 已从 0.18.2 更新到已修复的 0.18.3。
 - Package、Cargo、Tauri、文档与 tag 版本统一为 `0.5.0`。
 
 ## 0.4.2 - 2026-09-06

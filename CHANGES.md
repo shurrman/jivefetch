@@ -42,6 +42,8 @@ This file records validated project-level changes and before/after metrics.
 - Frontend tests: 0 -> 12. Rust unit tests: 34 -> 55, plus the owned-process-tree
   integration test and one opt-in real-engine smoke.
 - NPM audit findings: 2 high -> 0 after updating the build-only Vite dependency.
+- The transitive Rust `cookie` runtime dependency was updated from 0.18.2 to the
+  patched 0.18.3 release.
 - Release state: matching `0.5.0` package, Cargo, Tauri, documentation, and tag versions.
 
 ## 0.4.2 - 2026-09-06
