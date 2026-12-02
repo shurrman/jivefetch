@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
 use url::Url;
 
 pub mod artifacts;
@@ -16,6 +16,7 @@ pub mod update;
 use error::{InputError, UserFacingError};
 use model::{AppSettings, EngineStatus, MediaProbe, QueueTask};
 use scheduler::SchedulerRuntime;
+use update::{app_release_url, ComponentUpdate, UpdateComponent, UpdateError, UpdateStatus};
 
 const DATABASE_FILE: &str = "jivefetch.sqlite3";
 const OUTPUT_DIRECTORY: &str = "JiveFetch";
@@ -53,6 +54,18 @@ fn validate_format_selector(value: Option<String>) -> Result<Option<String>, Inp
     Ok(Some(value.to_string()))
 }
 
+fn update_component_from_command(value: &str) -> Result<UpdateComponent, UpdateError> {
+    match value {
+        "ytDlp" => Ok(UpdateComponent::YtDlp),
+        "ffmpeg" => Ok(UpdateComponent::Ffmpeg),
+        _ => Err(UpdateError::ProviderMismatch),
+    }
+}
+
+fn release_url_for_version(version: &str) -> Result<String, UpdateError> {
+    app_release_url(version)
+}
+
 #[tauri::command]
 fn list_tasks(runtime: State<'_, SchedulerRuntime>) -> Result<Vec<QueueTask>, String> {
     runtime.list_tasks().map_err(error_code)
@@ -61,6 +74,45 @@ fn list_tasks(runtime: State<'_, SchedulerRuntime>) -> Result<Vec<QueueTask>, St
 #[tauri::command]
 fn engine_status(runtime: State<'_, SchedulerRuntime>) -> EngineStatus {
     runtime.engine_status()
+}
+
+#[tauri::command]
+async fn check_updates(runtime: State<'_, SchedulerRuntime>) -> Result<UpdateStatus, String> {
+    let runtime = runtime.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.check_updates())
+        .await
+        .map_err(|_| error::UserErrorCode::Scheduler.as_str().to_string())
+}
+
+#[tauri::command]
+async fn update_engine(
+    component: String,
+    runtime: State<'_, SchedulerRuntime>,
+) -> Result<ComponentUpdate, String> {
+    let component = update_component_from_command(&component).map_err(error_code)?;
+    let runtime = runtime.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.update_engine(component))
+        .await
+        .map_err(|_| error::UserErrorCode::Scheduler.as_str().to_string())?
+        .map_err(error_code)
+}
+
+#[tauri::command]
+fn open_app_release(version: String) -> Result<(), String> {
+    let url = release_url_for_version(&version).map_err(error_code)?;
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|open_error| {
+        tracing::error!(
+            error_code = %error::UserErrorCode::UpdateFailed,
+            reason = %open_error,
+            "application release could not be opened"
+        );
+        error::UserErrorCode::UpdateFailed.as_str().to_string()
+    })
+}
+
+#[tauri::command]
+fn restart_application(app: AppHandle) {
+    app.request_restart();
 }
 
 #[tauri::command]
@@ -166,6 +218,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let (app_data, database_path, output_directory) = runtime_paths(app)?;
             diagnostics::init(&app_data)?;
@@ -179,6 +232,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_tasks,
             engine_status,
+            check_updates,
+            update_engine,
+            open_app_release,
+            restart_application,
             get_settings,
             update_settings,
             probe_url,
@@ -199,7 +256,11 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_format_selector, validate_url};
+    use super::{
+        release_url_for_version, update_component_from_command, validate_format_selector,
+        validate_url,
+    };
+    use crate::update::UpdateComponent;
 
     #[test]
     fn accepts_http_urls_and_rejects_shell_like_input() {
@@ -221,5 +282,29 @@ mod tests {
         );
         assert!(validate_format_selector(Some("--exec=touch".to_string())).is_err());
         assert!(validate_format_selector(Some("best[height>720]".to_string())).is_err());
+    }
+
+    #[test]
+    fn update_commands_accept_only_supported_engine_components() {
+        assert_eq!(
+            update_component_from_command("ytDlp").unwrap(),
+            UpdateComponent::YtDlp
+        );
+        assert_eq!(
+            update_component_from_command("ffmpeg").unwrap(),
+            UpdateComponent::Ffmpeg
+        );
+        assert!(update_component_from_command("jiveFetch").is_err());
+        assert!(update_component_from_command("brew upgrade ffmpeg").is_err());
+    }
+
+    #[test]
+    fn release_opening_constructs_only_the_fixed_github_url() {
+        assert_eq!(
+            release_url_for_version("0.5.0").unwrap(),
+            "https://github.com/shurrman/jivefetch/releases/tag/v0.5.0"
+        );
+        assert!(release_url_for_version("https://example.com/release").is_err());
+        assert!(release_url_for_version("0.5.0/../../settings").is_err());
     }
 }
