@@ -621,11 +621,15 @@ mod tests {
     use std::{fs, path::PathBuf};
 
     use super::{
-        app_release_url, compare_homebrew_versions, homebrew_owns_binary, parse_formula_response,
-        AppReleaseChecker, BrewFormula, CommandResult, EngineInstallation, FormulaSource,
-        HomebrewUpdateProvider, PackageUpdateProvider, ProviderUpdate, ReleaseDocument,
-        ReleaseSource, SystemUpdateCommandRunner, UpdateCommand, UpdateCommandRunner,
-        UpdateComponent, UpdateError,
+        app_release_url, compare_homebrew_versions, parse_formula_response, AppReleaseChecker,
+        BrewFormula, ReleaseDocument, ReleaseSource, UpdateCommand,
+    };
+
+    #[cfg(unix)]
+    use super::{
+        homebrew_owns_binary, CommandResult, EngineInstallation, FormulaSource,
+        HomebrewUpdateProvider, PackageUpdateProvider, ProviderUpdate, SystemUpdateCommandRunner,
+        UpdateCommandRunner, UpdateComponent, UpdateError,
     };
 
     struct StaticSource {
@@ -760,16 +764,20 @@ mod tests {
         assert!(parse_formula_response(br#"{"versions":{"stable":"latest"}}"#).is_err());
     }
 
+    #[cfg(unix)]
     struct StaticFormulaSource(&'static str);
 
+    #[cfg(unix)]
     impl FormulaSource for StaticFormulaSource {
         fn latest(&self, _formula: BrewFormula) -> Result<String, UpdateError> {
             Ok(self.0.to_string())
         }
     }
 
+    #[cfg(unix)]
     struct PrefixRunner(PathBuf);
 
+    #[cfg(unix)]
     impl UpdateCommandRunner for PrefixRunner {
         fn run(
             &self,

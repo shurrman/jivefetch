@@ -327,8 +327,11 @@ fn send_line(sender: &SyncSender<ProcessLine>, stream: OutputStream, bytes: &[u8
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
     use std::sync::mpsc;
-    use std::{ffi::OsString, io::Cursor, path::Path, time::Duration};
+
+    #[cfg(unix)]
+    use std::{ffi::OsString, path::Path, time::Duration};
 
     use super::{child_path, spawn_reader, OutputStream, DEFAULT_MAX_LINE_BYTES};
 
