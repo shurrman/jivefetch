@@ -2,6 +2,7 @@ use std::{
     env,
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::RwLock,
     thread,
     time::{Duration, Instant},
 };
@@ -11,6 +12,7 @@ use crate::{
     error::{EngineError, UserErrorCode},
     model::{BrowserCookieSource, EngineInfo, EngineStatus, MediaFormat, MediaProbe},
     process_supervisor::{OutputStream, ProcessLine, SupervisedProcess},
+    update::{EngineInstallation, UpdateComponent},
 };
 
 const PROGRESS_PREFIX: &str = "__JIVEFETCH_PROGRESS__";
@@ -37,13 +39,20 @@ pub struct BinaryDiscovery {
     working_directory: PathBuf,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct YtDlpExecutor {
-    registry: EngineRegistry,
+    registry: RwLock<EngineRegistry>,
+    discovery: Option<BinaryDiscovery>,
 }
 
 pub trait EngineExecutor: Send + Sync {
     fn status(&self) -> EngineStatus;
+    fn installations(&self) -> Vec<EngineInstallation> {
+        Vec::new()
+    }
+    fn refresh(&self) -> EngineStatus {
+        self.status()
+    }
     fn download_plan(
         &self,
         url: &str,
@@ -212,11 +221,58 @@ impl EngineRegistry {
 
 impl YtDlpExecutor {
     pub fn new(registry: EngineRegistry) -> Self {
-        Self { registry }
+        Self {
+            registry: RwLock::new(registry),
+            discovery: None,
+        }
+    }
+
+    pub fn from_discovery(discovery: BinaryDiscovery) -> Self {
+        let registry = discovery.discover();
+        Self {
+            registry: RwLock::new(registry),
+            discovery: Some(discovery),
+        }
     }
 
     pub fn status(&self) -> EngineStatus {
-        self.registry.status()
+        self.registry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .status()
+    }
+
+    pub fn installations(&self) -> Vec<EngineInstallation> {
+        let registry = self
+            .registry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut installations = Vec::new();
+        if let Some(binary) = &registry.yt_dlp {
+            installations.push(EngineInstallation {
+                component: UpdateComponent::YtDlp,
+                executable: binary.path.clone(),
+                version: binary.version.clone(),
+            });
+        }
+        if let Some(binary) = &registry.ffmpeg {
+            installations.push(EngineInstallation {
+                component: UpdateComponent::Ffmpeg,
+                executable: binary.path.clone(),
+                version: binary.version.clone(),
+            });
+        }
+        installations
+    }
+
+    pub fn refresh(&self) -> EngineStatus {
+        if let Some(discovery) = &self.discovery {
+            *self
+                .registry
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = discovery.discover();
+        }
+        self.status()
     }
 
     pub fn download_plan(
@@ -228,16 +284,15 @@ impl YtDlpExecutor {
         format_selector: Option<&str>,
         artifact_key: Option<&str>,
     ) -> Result<ExecutionPlan, EngineError> {
-        let yt_dlp = self
-            .registry
-            .yt_dlp
-            .as_ref()
-            .ok_or(EngineError::YtDlpMissing)?;
-        let ffmpeg = self
-            .registry
-            .ffmpeg
-            .as_ref()
-            .ok_or(EngineError::FfmpegMissing)?;
+        let (yt_dlp, ffmpeg) = {
+            let registry = self
+                .registry
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (registry.yt_dlp.clone(), registry.ffmpeg.clone())
+        };
+        let yt_dlp = yt_dlp.as_ref().ok_or(EngineError::YtDlpMissing)?;
+        let ffmpeg = ffmpeg.as_ref().ok_or(EngineError::FfmpegMissing)?;
         let mut args = vec![
             "--ignore-config".to_string(),
             "--no-playlist".to_string(),
@@ -309,8 +364,10 @@ impl YtDlpExecutor {
     ) -> Result<MediaProbe, EngineError> {
         let yt_dlp = self
             .registry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .yt_dlp
-            .as_ref()
+            .clone()
             .ok_or(EngineError::YtDlpMissing)?;
         let mut args = vec![
             "--ignore-config".to_string(),
@@ -373,6 +430,14 @@ impl YtDlpExecutor {
 impl EngineExecutor for YtDlpExecutor {
     fn status(&self) -> EngineStatus {
         self.status()
+    }
+
+    fn installations(&self) -> Vec<EngineInstallation> {
+        self.installations()
+    }
+
+    fn refresh(&self) -> EngineStatus {
+        self.refresh()
     }
 
     fn download_plan(
@@ -738,6 +803,25 @@ mod tests {
             "8.1.2"
         );
         assert_eq!(concise_version("2026.07.04"), "2026.07.04");
+    }
+
+    #[test]
+    fn exposes_engine_installations_without_serializing_paths_to_the_ui() {
+        let executor = YtDlpExecutor::new(EngineRegistry {
+            yt_dlp: Some(EngineBinary {
+                path: PathBuf::from("/opt/homebrew/bin/yt-dlp"),
+                version: "2026.11.23".to_string(),
+            }),
+            ffmpeg: Some(EngineBinary {
+                path: PathBuf::from("/opt/homebrew/bin/ffmpeg"),
+                version: "8.1.2".to_string(),
+            }),
+        });
+
+        let installations = executor.installations();
+        assert_eq!(installations.len(), 2);
+        assert_eq!(installations[0].version, "2026.11.23");
+        assert_eq!(installations[1].version, "8.1.2");
     }
 
     #[test]

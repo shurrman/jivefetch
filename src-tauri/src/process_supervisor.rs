@@ -69,6 +69,24 @@ impl SupervisedProcess {
         max_line_bytes: usize,
         output_queue_depth: usize,
     ) -> io::Result<Self> {
+        Self::spawn_with_environment_and_output_limits(
+            executable,
+            args,
+            working_directory,
+            &[],
+            max_line_bytes,
+            output_queue_depth,
+        )
+    }
+
+    pub fn spawn_with_environment_and_output_limits(
+        executable: &Path,
+        args: &[String],
+        working_directory: &Path,
+        environment: &[(OsString, OsString)],
+        max_line_bytes: usize,
+        output_queue_depth: usize,
+    ) -> io::Result<Self> {
         let mut command = Command::new(executable);
         command
             .args(args)
@@ -83,6 +101,9 @@ impl SupervisedProcess {
             if let Some(value) = env::var_os(key) {
                 command.env(key, value);
             }
+        }
+        for (key, value) in environment {
+            command.env(key, value);
         }
         #[cfg(windows)]
         for key in [
@@ -306,8 +327,8 @@ fn send_line(sender: &SyncSender<ProcessLine>, stream: OutputStream, bytes: &[u8
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
     use std::sync::mpsc;
+    use std::{ffi::OsString, io::Cursor, path::Path, time::Duration};
 
     use super::{child_path, spawn_reader, OutputStream, DEFAULT_MAX_LINE_BYTES};
 
@@ -337,5 +358,35 @@ mod tests {
         assert!(directories.contains(&std::path::PathBuf::from("/opt/homebrew/bin")));
         #[cfg(unix)]
         assert!(directories.contains(&std::path::PathBuf::from("/usr/bin")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_process_environment_is_forwarded_without_a_shell() {
+        let environment = vec![(
+            OsString::from("JIVEFETCH_UPDATE_TEST"),
+            OsString::from("visible"),
+        )];
+        let mut process = super::SupervisedProcess::spawn_with_environment_and_output_limits(
+            Path::new("/usr/bin/env"),
+            &[],
+            Path::new("/tmp"),
+            &environment,
+            1024,
+            32,
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while process.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = process
+            .drain_output_until_closed(Duration::from_millis(100))
+            .into_iter()
+            .map(|line| line.text)
+            .collect::<Vec<_>>();
+        assert!(output
+            .iter()
+            .any(|line| line == "JIVEFETCH_UPDATE_TEST=visible"));
     }
 }

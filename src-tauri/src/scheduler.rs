@@ -41,11 +41,11 @@ struct RuntimeInner {
 
 impl SchedulerRuntime {
     pub fn new(database_path: PathBuf, output_directory: PathBuf) -> Result<Self, SchedulerError> {
-        let registry = BinaryDiscovery::new(engine_probe_directory(&database_path)).discover();
+        let discovery = BinaryDiscovery::new(engine_probe_directory(&database_path));
         Self::new_with_dependencies(
             database_path,
             output_directory,
-            Arc::new(YtDlpExecutor::new(registry)),
+            Arc::new(YtDlpExecutor::from_discovery(discovery)),
             Arc::new(SystemProcessSpawner),
         )
     }
