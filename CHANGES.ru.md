@@ -28,12 +28,16 @@
   Для остальных установок показана ручная инструкция пакетного менеджера.
 - После ошибки provider приложение заново определяет реальную установленную версию и
   только затем показывает результат.
+- Единый backend operation lock сериализует проверки и изменения движков. Shutdown
+  сохраняет cancellation через provider preparation и ждёт завершения updater.
+- Релиз назначается GitHub Latest только после публикации и проверки публичного
+  `latest.json`; при ошибке Pages предыдущий Latest остаётся неизменным.
 
 ### Метрики
 
 - Компоненты шапки с обновлениями: 0 -> 3; автоматические package providers: 0 -> 1
   (Homebrew для `yt-dlp` и FFmpeg).
-- Frontend-тесты: 0 -> 12. Rust unit-тесты: 34 -> 52 плюс integration test владения
+- Frontend-тесты: 0 -> 12. Rust unit-тесты: 34 -> 55 плюс integration test владения
   process tree и один opt-in real-engine smoke.
 - Находки NPM audit: 2 high -> 0 после обновления build-only зависимости Vite.
 - Версии package, Cargo, Tauri, документации и tag синхронизированы на `0.5.0`.

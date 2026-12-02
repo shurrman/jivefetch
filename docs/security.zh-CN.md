@@ -72,7 +72,9 @@ Structured diagnostics 只保留一个最大 2 MiB 的当前文件和一个 rota
 `brew upgrade yt-dlp` 或 `brew upgrade ffmpeg` 参数列表，不使用 shell、UI 提供的
 executable/formula、`sudo`，也不猜测 package manager。操作有界并位于 scheduler
 maintenance barrier 后，只有 discovery 确认实际安装的 target version 才成功。
-JiveFetch 不承诺回滚外部 package manager 的状态。
+JiveFetch 不承诺回滚外部 package manager 的状态。Backend operation lock 防止检查与
+变更重叠；shutdown cancellation 会在 provider preparation 后再次检查，并等待 owned
+updater process 退出。
 
 未来 managed sidecar 使用独立 trust path：declared upstream、compatibility range、
 signed manifest、hash/license metadata、bounded staging/health check、atomic activation

@@ -56,8 +56,9 @@ Rust service 校验并提交转换后才发送 versioned event；冲突返回当
 `restart_application` 命令由 Rust-owned coordinator 处理。它只从 fixed origin
 读取有大小和时间限制的 metadata，刷新已发现的 engine 版本，并只允许 allowlisted
 provider operation。Engine 更新在 probe 或 process launch 前进入 scheduler maintenance
-barrier，直到重新发现实际安装的 binary 后才退出。React 只展示状态，不构造命令、
-选择 executable，也不判断下载是否空闲。
+barrier，直到重新发现实际安装的 binary 后才退出。一个 backend operation lock 串行化
+检查与变更。Shutdown 会保持 cancellation 状态、终止 owned updater tree，并等待 update
+operation 释放。React 只展示状态，不构造命令、选择 executable，也不判断下载是否空闲。
 
 事件在数据库实例内有单调 sequence number。发现缺口或 webview 重连时 React 重新
 请求 snapshot，不猜状态。高频 progress 会合并，durable checkpoint 仅按有限频率

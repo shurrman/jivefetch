@@ -221,6 +221,9 @@ impl UpdateCommandRunner for SystemUpdateCommandRunner {
         command: &UpdateCommand,
         working_directory: &Path,
     ) -> Result<CommandResult, UpdateError> {
+        if self.cancelled.load(AtomicOrdering::SeqCst) {
+            return Err(UpdateError::ProviderFailed);
+        }
         let mut process = SupervisedProcess::spawn_with_environment_and_output_limits(
             &command.executable,
             &command.arguments,

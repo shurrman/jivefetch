@@ -65,7 +65,9 @@ pause/resume/stop/retry/remove, reorder, update limits и snapshot. Каждая
 только с fixed origin, обновляет обнаруженные версии движков и разрешает только
 allowlisted provider operations. Обновление движка входит в scheduler maintenance
 barrier до probe/process launch и выходит только после повторного обнаружения реально
-установленного binary. React лишь отображает состояние и не строит команды, не выбирает
+установленного binary. Единый backend operation lock сериализует проверки и изменения.
+Shutdown делает cancellation sticky, останавливает owned updater tree и ждёт освобождения
+update operation. React лишь отображает состояние и не строит команды, не выбирает
 executable и не решает, простаивают ли загрузки.
 
 Events имеют монотонный sequence number в пределах экземпляра БД. При gap или reconnect

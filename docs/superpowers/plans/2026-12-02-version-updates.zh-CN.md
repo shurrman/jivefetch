@@ -99,7 +99,7 @@
 - [ ] 三语言说明 system-package update 与未来 managed sidecar updater 的不同 trust path。
 - [ ] 所有 package/app version 升至 `0.5.0`，更新 release-note checks。
 - [ ] 添加带 unsigned/unnotarized warning 的 same-page Release notes。
-- [ ] CI 运行 frontend tests；Release 顺序为 draft → matrix → Latest → 独立 least-privilege Pages deploy/verify。
+- [ ] CI 运行 frontend tests；Release 顺序为 draft → matrix → non-Latest publish → 独立 least-privilege Pages deploy/verify → Latest。
 - [ ] 运行 `npm run check`、Markdown links、`git diff --check`、secret scan。
 - [ ] Commit：`docs: prepare the 0.5.0 update release`。
 

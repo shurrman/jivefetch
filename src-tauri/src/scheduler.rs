@@ -3,6 +3,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
+        atomic::{AtomicBool, Ordering as AtomicOrdering},
         mpsc::{self, Sender},
         Arc, Mutex,
     },
@@ -106,6 +107,8 @@ struct RuntimeInner {
     dispatcher: Mutex<()>,
     active: Mutex<HashMap<String, Sender<ControlIntent>>>,
     maintenance: Arc<MaintenanceBarrier>,
+    update_operation: Mutex<()>,
+    shutting_down: AtomicBool,
     app_updates: Option<Arc<dyn ApplicationUpdateProvider>>,
     package_updates: Option<Arc<dyn PackageUpdateProvider>>,
 }
@@ -185,6 +188,8 @@ impl SchedulerRuntime {
                 dispatcher: Mutex::new(()),
                 active: Mutex::new(HashMap::new()),
                 maintenance: Arc::new(MaintenanceBarrier::default()),
+                update_operation: Mutex::new(()),
+                shutting_down: AtomicBool::new(false),
                 app_updates,
                 package_updates,
             }),
@@ -196,6 +201,13 @@ impl SchedulerRuntime {
     }
 
     pub fn check_updates(&self) -> UpdateStatus {
+        let _update_operation = match self.inner.update_operation.lock() {
+            Ok(operation) => operation,
+            Err(_) => return self.failed_update_status(&UpdateError::ProviderFailed),
+        };
+        if self.inner.shutting_down.load(AtomicOrdering::SeqCst) {
+            return self.failed_update_status(&UpdateError::Busy);
+        }
         let engines = self.engine_status();
         let app = match &self.inner.app_updates {
             Some(provider) => match provider.check(&engines.app_version) {
@@ -239,12 +251,24 @@ impl SchedulerRuntime {
         }
     }
 
+    fn failed_update_status(&self, error: &UpdateError) -> UpdateStatus {
+        let engines = self.engine_status();
+        UpdateStatus {
+            app: failed_update(UpdateComponent::JiveFetch, Some(engines.app_version), error),
+            yt_dlp: failed_update(UpdateComponent::YtDlp, engines.yt_dlp.version, error),
+            ffmpeg: failed_update(UpdateComponent::Ffmpeg, engines.ffmpeg.version, error),
+        }
+    }
+
     fn check_engine_update(
         &self,
         component: UpdateComponent,
         current_version: Option<String>,
         installations: &[crate::update::EngineInstallation],
     ) -> ComponentUpdate {
+        if self.inner.shutting_down.load(AtomicOrdering::SeqCst) {
+            return failed_update(component, current_version, &UpdateError::Busy);
+        }
         let Some(installation) = installations
             .iter()
             .find(|installation| installation.component == component)
@@ -273,6 +297,14 @@ impl SchedulerRuntime {
         &self,
         component: UpdateComponent,
     ) -> Result<ComponentUpdate, SchedulerError> {
+        let _update_operation = self
+            .inner
+            .update_operation
+            .lock()
+            .map_err(|_| SchedulerError::StatePoisoned)?;
+        if self.inner.shutting_down.load(AtomicOrdering::SeqCst) {
+            return Err(UpdateError::Busy.into());
+        }
         if component == UpdateComponent::JiveFetch {
             return Err(UpdateError::ProviderMismatch.into());
         }
@@ -285,6 +317,10 @@ impl SchedulerRuntime {
         let maintenance = self.inner.maintenance.begin_maintenance(active_count)?;
         if let Some(provider) = &self.inner.package_updates {
             provider.prepare();
+            if self.inner.shutting_down.load(AtomicOrdering::SeqCst) {
+                provider.cancel();
+                return Err(UpdateError::Busy.into());
+            }
         }
         let result = (|| {
             let provider = self
@@ -480,15 +516,24 @@ impl SchedulerRuntime {
     }
 
     pub fn kick(&self) {
+        if self.inner.shutting_down.load(AtomicOrdering::SeqCst) {
+            return;
+        }
         let runtime = self.clone();
         thread::spawn(move || runtime.dispatch_available());
     }
 
     pub fn shutdown(&self) {
+        if self.inner.shutting_down.swap(true, AtomicOrdering::SeqCst) {
+            return;
+        }
         self.cancel_update();
         let controls = match self.with_database_mut(storage::prepare_shutdown) {
             Ok(controls) => controls,
-            Err(_) => return,
+            Err(_) => {
+                tracing::error!("failed to prepare task storage during shutdown");
+                Vec::new()
+            }
         };
         for (task_id, intent) in controls {
             let sender = self
@@ -506,13 +551,19 @@ impl SchedulerRuntime {
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            if self
+            self.cancel_update();
+            let downloads_finished = self
                 .inner
                 .active
                 .lock()
                 .map(|active| active.is_empty())
-                .unwrap_or(true)
-            {
+                .unwrap_or(true);
+            let update_finished = match self.inner.update_operation.try_lock() {
+                Ok(_operation) => true,
+                Err(std::sync::TryLockError::Poisoned(_)) => true,
+                Err(std::sync::TryLockError::WouldBlock) => false,
+            };
+            if downloads_finished && update_finished {
                 break;
             }
             thread::sleep(Duration::from_millis(50));
@@ -1097,9 +1148,11 @@ mod tests {
         fs, io,
         path::PathBuf,
         sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+            mpsc, Arc, Mutex,
         },
+        thread,
+        time::Duration,
     };
 
     use super::{
@@ -1291,6 +1344,127 @@ mod tests {
         }
     }
 
+    struct BlockingPackageUpdates {
+        upgraded: Arc<AtomicBool>,
+        active_calls: AtomicUsize,
+        max_active_calls: Arc<AtomicUsize>,
+        block_first_check: AtomicBool,
+        first_check_started: Mutex<Option<mpsc::Sender<()>>>,
+        release_first_check: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl BlockingPackageUpdates {
+        fn enter(&self) {
+            let active = self.active_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active_calls.fetch_max(active, Ordering::SeqCst);
+        }
+
+        fn leave(&self) {
+            self.active_calls.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl PackageUpdateProvider for BlockingPackageUpdates {
+        fn check(
+            &self,
+            installation: &EngineInstallation,
+        ) -> Result<Option<ProviderUpdate>, UpdateError> {
+            self.enter();
+            if self.block_first_check.swap(false, Ordering::SeqCst) {
+                if let Some(started) = self.first_check_started.lock().unwrap().take() {
+                    started.send(()).unwrap();
+                }
+                self.release_first_check.lock().unwrap().recv().unwrap();
+            }
+            self.leave();
+            Ok(Some(ProviderUpdate {
+                component: installation.component,
+                current_version: installation.version.clone(),
+                latest_version: "2026.12.01".to_string(),
+                provider: "homebrew".to_string(),
+            }))
+        }
+
+        fn upgrade(&self, _update: &ProviderUpdate) -> Result<(), UpdateError> {
+            self.enter();
+            self.upgraded.store(true, Ordering::SeqCst);
+            self.leave();
+            Ok(())
+        }
+    }
+
+    struct CancellationRaceUpdates {
+        upgraded: Arc<AtomicBool>,
+        cancelled: AtomicBool,
+        prepare_started: Mutex<Option<mpsc::Sender<()>>>,
+        release_prepare: Mutex<mpsc::Receiver<()>>,
+        cancel_observed: Mutex<Option<mpsc::Sender<()>>>,
+    }
+
+    struct BlockingUpgradeDuringShutdown {
+        upgrade_started: Mutex<Option<mpsc::Sender<()>>>,
+        release_upgrade: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl PackageUpdateProvider for BlockingUpgradeDuringShutdown {
+        fn check(
+            &self,
+            installation: &EngineInstallation,
+        ) -> Result<Option<ProviderUpdate>, UpdateError> {
+            Ok(Some(ProviderUpdate {
+                component: installation.component,
+                current_version: installation.version.clone(),
+                latest_version: "2026.12.01".to_string(),
+                provider: "homebrew".to_string(),
+            }))
+        }
+
+        fn upgrade(&self, _update: &ProviderUpdate) -> Result<(), UpdateError> {
+            if let Some(started) = self.upgrade_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            self.release_upgrade.lock().unwrap().recv().unwrap();
+            Err(UpdateError::ProviderFailed)
+        }
+    }
+
+    impl PackageUpdateProvider for CancellationRaceUpdates {
+        fn prepare(&self) {
+            if let Some(started) = self.prepare_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            self.release_prepare.lock().unwrap().recv().unwrap();
+            self.cancelled.store(false, Ordering::SeqCst);
+        }
+
+        fn check(
+            &self,
+            installation: &EngineInstallation,
+        ) -> Result<Option<ProviderUpdate>, UpdateError> {
+            Ok(Some(ProviderUpdate {
+                component: installation.component,
+                current_version: installation.version.clone(),
+                latest_version: "2026.12.01".to_string(),
+                provider: "homebrew".to_string(),
+            }))
+        }
+
+        fn upgrade(&self, _update: &ProviderUpdate) -> Result<(), UpdateError> {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err(UpdateError::ProviderFailed);
+            }
+            self.upgraded.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn cancel(&self) {
+            self.cancelled.store(true, Ordering::SeqCst);
+            if let Some(observed) = self.cancel_observed.lock().unwrap().take() {
+                observed.send(()).unwrap();
+            }
+        }
+    }
+
     fn settings() -> AppSettings {
         AppSettings {
             concurrency: 2,
@@ -1424,6 +1598,137 @@ mod tests {
         let result = runtime.update_engine(UpdateComponent::YtDlp).unwrap();
         assert_eq!(result.state, UpdateState::Updated);
         assert_eq!(result.current_version.as_deref(), Some("2026.12.01"));
+    }
+
+    #[test]
+    fn update_checks_and_mutations_never_overlap() {
+        let directory = tempfile::tempdir().unwrap();
+        let upgraded = Arc::new(AtomicBool::new(false));
+        let max_active_calls = Arc::new(AtomicUsize::new(0));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let runtime = SchedulerRuntime::new_with_update_dependencies(
+            directory.path().join("queue.sqlite3"),
+            directory.path().join("output"),
+            Arc::new(RefreshableEngine {
+                upgraded: upgraded.clone(),
+            }),
+            Arc::new(FakeSpawner),
+            None,
+            Some(Arc::new(BlockingPackageUpdates {
+                upgraded: upgraded.clone(),
+                active_calls: AtomicUsize::new(0),
+                max_active_calls: max_active_calls.clone(),
+                block_first_check: AtomicBool::new(true),
+                first_check_started: Mutex::new(Some(started_tx)),
+                release_first_check: Mutex::new(release_rx),
+            })),
+        )
+        .unwrap();
+
+        let check_runtime = runtime.clone();
+        let check = thread::spawn(move || check_runtime.check_updates());
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+        let update_runtime = runtime.clone();
+        let update = thread::spawn(move || update_runtime.update_engine(UpdateComponent::YtDlp));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(max_active_calls.load(Ordering::SeqCst), 1);
+        assert!(!upgraded.load(Ordering::SeqCst));
+
+        release_tx.send(()).unwrap();
+        check.join().unwrap();
+        update.join().unwrap().unwrap();
+        assert_eq!(max_active_calls.load(Ordering::SeqCst), 1);
+        assert!(upgraded.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn shutdown_cancellation_survives_provider_prepare_race() {
+        let directory = tempfile::tempdir().unwrap();
+        let upgraded = Arc::new(AtomicBool::new(false));
+        let (prepare_tx, prepare_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (cancel_tx, cancel_rx) = mpsc::channel();
+        let runtime = SchedulerRuntime::new_with_update_dependencies(
+            directory.path().join("queue.sqlite3"),
+            directory.path().join("output"),
+            Arc::new(RefreshableEngine {
+                upgraded: upgraded.clone(),
+            }),
+            Arc::new(FakeSpawner),
+            None,
+            Some(Arc::new(CancellationRaceUpdates {
+                upgraded: upgraded.clone(),
+                cancelled: AtomicBool::new(false),
+                prepare_started: Mutex::new(Some(prepare_tx)),
+                release_prepare: Mutex::new(release_rx),
+                cancel_observed: Mutex::new(Some(cancel_tx)),
+            })),
+        )
+        .unwrap();
+
+        let update_runtime = runtime.clone();
+        let update = thread::spawn(move || update_runtime.update_engine(UpdateComponent::YtDlp));
+        prepare_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+        let shutdown_runtime = runtime.clone();
+        let shutdown = thread::spawn(move || shutdown_runtime.shutdown());
+        cancel_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        release_tx.send(()).unwrap();
+
+        shutdown.join().unwrap();
+        assert!(update.join().unwrap().is_err());
+        assert!(!upgraded.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn shutdown_waits_for_updater_when_database_preparation_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let upgraded = Arc::new(AtomicBool::new(false));
+        let (upgrade_tx, upgrade_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (shutdown_tx, shutdown_rx) = mpsc::channel();
+        let runtime = SchedulerRuntime::new_with_update_dependencies(
+            directory.path().join("queue.sqlite3"),
+            directory.path().join("output"),
+            Arc::new(RefreshableEngine {
+                upgraded: upgraded.clone(),
+            }),
+            Arc::new(FakeSpawner),
+            None,
+            Some(Arc::new(BlockingUpgradeDuringShutdown {
+                upgrade_started: Mutex::new(Some(upgrade_tx)),
+                release_upgrade: Mutex::new(release_rx),
+            })),
+        )
+        .unwrap();
+
+        let update_runtime = runtime.clone();
+        let update = thread::spawn(move || update_runtime.update_engine(UpdateComponent::YtDlp));
+        upgrade_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+        let poison_runtime = runtime.clone();
+        let poison = thread::spawn(move || {
+            let _guard = poison_runtime.inner.database_writer.lock().unwrap();
+            panic!("poison database writer for shutdown regression test");
+        });
+        assert!(poison.join().is_err());
+
+        let shutdown_runtime = runtime.clone();
+        let shutdown = thread::spawn(move || {
+            shutdown_runtime.shutdown();
+            shutdown_tx.send(()).unwrap();
+        });
+        assert!(shutdown_rx
+            .recv_timeout(Duration::from_millis(200))
+            .is_err());
+
+        release_tx.send(()).unwrap();
+        shutdown_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        shutdown.join().unwrap();
+        assert!(update.join().unwrap().is_err());
+        assert!(!upgraded.load(Ordering::SeqCst));
     }
 
     #[test]

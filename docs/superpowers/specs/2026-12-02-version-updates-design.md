@@ -240,13 +240,12 @@ The implementation must include:
 - synchronized EN/RU/简体中文 updates to architecture, security, packaging,
   README, AGENTS, CHANGES, MEMORY, installation guidance, and release notes;
 - release sequence: push tag `v0.5.0`, create a draft, complete native macOS,
-  Linux, and Windows builds, publish the release, then deploy and verify Pages in
-  a separate least-privilege job with `pages: write`, `id-token: write`, and its
-  protected Pages environment;
+  Linux, and Windows builds, publish the release without changing Latest, deploy and
+  verify Pages in a separate least-privilege job with `pages: write`, `id-token: write`,
+  and its protected Pages environment, then promote the verified release to Latest;
 - verification that the public `latest.json` reports `0.5.0` only after the
   release exists and uses the release's actual publication timestamp.
 
-Whether unsigned `v0.5.0` is published as GitHub **Latest** or remains a
-pre-release is a release-policy decision that must be confirmed before the tag is
-created.
+The user explicitly approved unsigned `v0.5.0` as GitHub **Latest** without a production
+support claim; promotion occurs only after Pages verification.
 

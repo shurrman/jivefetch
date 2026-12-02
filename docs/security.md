@@ -147,7 +147,9 @@ selects the fixed `brew upgrade yt-dlp` or `brew upgrade ffmpeg` argument vector
 shell command, UI-provided executable/formula, `sudo`, or guessed package manager. The
 operation is bounded, runs behind the scheduler maintenance barrier, and succeeds only
 after discovery confirms the actual installed target version. JiveFetch does not claim
-rollback of external package-manager state.
+rollback of external package-manager state. A backend operation lock prevents checks and
+mutations from overlapping; shutdown cancellation is rechecked after provider preparation
+and waits for the owned updater process to exit.
 
 Future managed sidecars remain a separate trust path: declared upstreams, compatibility
 range, signed manifest, hash and license metadata, bounded staging and health check,

@@ -156,7 +156,7 @@
 - [ ] **Step 1: Update the three-language contracts** to distinguish confirmed system-package updates from future signed managed sidecars and document permissions, recovery, GitHub login, and manual fallbacks.
 - [ ] **Step 2: Bump every package/app version to `0.5.0`** and update release-note/check scripts.
 - [ ] **Step 3: Add tri-language release notes** with unsigned/unnotarized warning and same-page absolute anchors.
-- [ ] **Step 4: Update CI/release workflow** so frontend tests run natively; tag creates draft, matrix builds/uploads, release is published as non-prerelease Latest, then a separate Pages-permission job publishes release-derived `latest.json` and verifies it.
+- [ ] **Step 4: Update CI/release workflow** so frontend tests run natively; tag creates draft, matrix builds/uploads, release is published as non-prerelease but not Latest, a separate Pages-permission job publishes and verifies release-derived `latest.json`, and only then the release is promoted to Latest.
 - [ ] **Step 5: Run** `npm run check`, Markdown link validation, `git diff --check`, and secret scan; **Expected:** all pass.
 - [ ] **Step 6: Commit** `docs: prepare the 0.5.0 update release`.
 

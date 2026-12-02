@@ -177,10 +177,11 @@ discovery 与 capability health check，不会自动重复或恢复包变更。
   privileged IPC 且 webview CSP 未被削弱；
 - 同步更新 EN/RU/简体中文 architecture、security、packaging、README、AGENTS、CHANGES、MEMORY、
   安装说明和 release notes；
-- 顺序为：推送 `v0.5.0` tag、创建 draft、完成 macOS/Linux/Windows 原生构建、发布 Release，
-  然后由独立 least-privilege Pages job 使用 `pages: write`、`id-token: write` 和受保护环境部署；
+- 顺序为：推送 `v0.5.0` tag、创建 draft、完成 macOS/Linux/Windows 原生构建、发布但不改变
+  Latest，然后由独立 least-privilege Pages job 使用 `pages: write`、`id-token: write` 和受保护
+  环境部署并验证，最后才将 release 提升为 Latest；
 - 仅在 Release 存在后，公共 `latest.json` 才显示 `0.5.0`，并使用 Release 实际发布时间。
 
-未签名的 `v0.5.0` 应成为 GitHub **Latest** 还是保留为 pre-release，是创建 tag 前必须确认的
-release policy 决策。
+用户已明确批准未签名的 `v0.5.0` 成为 GitHub **Latest**，但不得宣称 production support；
+只有 Pages 验证成功后才提升。
 

@@ -30,12 +30,16 @@ This file records validated project-level changes and before/after metrics.
   installations receive manual package-manager guidance.
 - A provider failure triggers rediscovery of the real installed version before the UI
   reports success or failure.
+- One backend operation lock serializes version checks and engine mutations. Shutdown
+  cancellation remains sticky across provider preparation and waits for updater exit.
+- The release is promoted to GitHub Latest only after public `latest.json` deployment and
+  verification, so a Pages failure leaves the prior Latest untouched.
 
 ### Metrics
 
 - Update-aware header components: 0 -> 3; automatic package providers: 0 -> 1
   (Homebrew-managed `yt-dlp` and FFmpeg).
-- Frontend tests: 0 -> 12. Rust unit tests: 34 -> 52, plus the owned-process-tree
+- Frontend tests: 0 -> 12. Rust unit tests: 34 -> 55, plus the owned-process-tree
   integration test and one opt-in real-engine smoke.
 - NPM audit findings: 2 high -> 0 after updating the build-only Vite dependency.
 - Release state: matching `0.5.0` package, Cargo, Tauri, documentation, and tag versions.

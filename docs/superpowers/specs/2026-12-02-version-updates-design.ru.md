@@ -224,11 +224,12 @@ Scoop, APT, DNF, Pacman или управляемые sidecars после поя
 - синхронные EN/RU/简体中文 изменения architecture, security, packaging, README,
   AGENTS, CHANGES, MEMORY, installation guide и release notes;
 - последовательность: push тега `v0.5.0`, draft, native-сборки macOS/Linux/Windows,
-  публикация release, затем отдельный least-privilege Pages job с `pages: write`,
-  `id-token: write` и protected Pages environment;
+  публикация release без изменения Latest, затем отдельный least-privilege Pages job с
+  `pages: write`, `id-token: write` и protected Pages environment, после проверки —
+  назначение release как Latest;
 - публичный `latest.json` показывает `0.5.0` только после появления релиза и
   содержит фактическое время публикации release.
 
-Будет ли неподписанный `v0.5.0` назначен GitHub **Latest** или останется
-pre-release — отдельное решение release policy, которое нужно подтвердить до тега.
+Пользователь явно одобрил неподписанный `v0.5.0` как GitHub **Latest** без заявления
+production support; назначение выполняется только после проверки Pages.
 

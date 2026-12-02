@@ -104,8 +104,11 @@ The update coordinator is another Rust-owned application service. It fetches bou
 fixed-origin metadata for the application, refreshes discovered engine versions, and
 permits only allowlisted provider operations. Engine updates enter a scheduler
 maintenance barrier before probing or process launch and leave it only after the actual
-installed binary has been rediscovered. React renders the resulting state but never
-constructs commands, selects executables, or decides whether downloads are idle.
+installed binary has been rediscovered. A single backend operation lock serializes update
+checks and mutations. Shutdown makes cancellation sticky, stops the owned updater tree,
+and waits for the update operation to release before returning. React renders the
+resulting state but never constructs commands, selects executables, or decides whether
+downloads are idle.
 
 ## 5. Persistence model
 

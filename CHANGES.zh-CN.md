@@ -27,12 +27,16 @@
 - 只有通过 canonical Homebrew 所有权检查后才提供自动修改；其他安装方式显示手动
   软件包管理器说明。
 - Provider 失败后会重新发现实际安装版本，再向 UI 报告成功或失败。
+- 一个 backend operation lock 串行化版本检查与 engine 变更。Shutdown 会让 cancellation
+  在 provider preparation 后继续有效，并等待 updater 退出。
+- 只有公开 `latest.json` 部署并验证成功后才把 release 提升为 GitHub Latest；Pages
+  失败时保留之前的 Latest。
 
 ### 指标
 
 - 支持更新的 header 组件：0 -> 3；自动 package provider：0 -> 1（Homebrew 管理的
   `yt-dlp` 与 FFmpeg）。
-- Frontend 测试：0 -> 12；Rust unit 测试：34 -> 52，另有 owned-process-tree integration
+- Frontend 测试：0 -> 12；Rust unit 测试：34 -> 55，另有 owned-process-tree integration
   test 和一个 opt-in real-engine smoke。
 - NPM audit：更新仅用于构建的 Vite 依赖后，2 个 high -> 0。
 - Package、Cargo、Tauri、文档与 tag 版本统一为 `0.5.0`。

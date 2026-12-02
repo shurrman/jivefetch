@@ -152,7 +152,7 @@ jobs:
         run: gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
 
   publish-release:
-    name: Publish Latest private preview
+    name: Publish release without Latest
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -186,7 +186,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest=false
 
   deploy-pages:
     name: Publish bounded update metadata
@@ -251,3 +251,19 @@ jobs:
           done
           echo "Public metadata did not converge to $expected_version" >&2
           exit 1
+
+  promote-latest:
+    name: Promote verified release to Latest
+    needs: deploy-pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Promote and verify Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release edit "$GITHUB_REF_NAME" --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = "$GITHUB_REF_NAME"

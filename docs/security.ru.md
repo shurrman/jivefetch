@@ -76,7 +76,9 @@ Rust выбирает фиксированный argument vector `brew upgrade y
 `brew upgrade ffmpeg`, без shell, executable/formula из UI, `sudo` и угадывания package
 manager. Операция bounded, выполняется под scheduler maintenance barrier и считается
 успешной только после discovery фактически установленной target version. JiveFetch не
-обещает rollback состояния внешнего package manager.
+обещает rollback состояния внешнего package manager. Backend operation lock не допускает
+пересечение проверок и изменений; shutdown повторно проверяется после provider preparation
+и ждёт завершения owned updater process.
 
 Будущие managed sidecars остаются отдельным trust path: declared upstream,
 compatibility range, signed manifest, hash/license metadata, bounded staging/health

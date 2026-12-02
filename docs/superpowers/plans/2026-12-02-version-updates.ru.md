@@ -99,7 +99,7 @@
 - [ ] Обновить три языка, отделив system-package update от будущего managed sidecar updater.
 - [ ] Повысить все версии до `0.5.0` и release-note checks.
 - [ ] Добавить same-page release notes с unsigned/unnotarized warning.
-- [ ] Добавить frontend tests в CI и release sequence draft → matrix → Latest → отдельный least-privilege Pages deploy/verify.
+- [ ] Добавить frontend tests в CI и release sequence draft → matrix → non-Latest publish → отдельный least-privilege Pages deploy/verify → Latest.
 - [ ] Получить GREEN `npm run check`, Markdown links, `git diff --check`, secret scan.
 - [ ] Commit: `docs: prepare the 0.5.0 update release`.
 
