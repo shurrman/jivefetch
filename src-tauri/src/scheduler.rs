@@ -20,9 +20,77 @@ use crate::{
     model::{AppSettings, AttemptReservation, ControlIntent, EngineStatus, MediaProbe, QueueTask},
     process_supervisor::{OwnedProcess, ProcessLine, ProcessSpawner, SystemProcessSpawner},
     storage,
+    update::{
+        compare_homebrew_versions, discover_homebrew, AppReleaseChecker, ApplicationUpdateProvider,
+        ComponentUpdate, HomebrewUpdateProvider, HttpFormulaSource, HttpReleaseSource,
+        PackageUpdateProvider, SystemUpdateCommandRunner, UpdateComponent, UpdateError,
+        UpdateState, UpdateStatus,
+    },
 };
 
 const STOP_GRACE: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct MaintenanceState {
+    blocked: bool,
+    engine_users: usize,
+}
+
+#[derive(Default)]
+struct MaintenanceBarrier {
+    state: Mutex<MaintenanceState>,
+}
+
+struct EngineUseLease {
+    barrier: Arc<MaintenanceBarrier>,
+}
+
+struct MaintenanceLease {
+    barrier: Arc<MaintenanceBarrier>,
+}
+
+impl MaintenanceBarrier {
+    fn enter_engine_use(self: &Arc<Self>) -> Result<EngineUseLease, UpdateError> {
+        let mut state = self.state.lock().map_err(|_| UpdateError::ProviderFailed)?;
+        if state.blocked {
+            return Err(UpdateError::Busy);
+        }
+        state.engine_users += 1;
+        Ok(EngineUseLease {
+            barrier: self.clone(),
+        })
+    }
+
+    fn begin_maintenance(
+        self: &Arc<Self>,
+        active_processes: usize,
+    ) -> Result<MaintenanceLease, UpdateError> {
+        let mut state = self.state.lock().map_err(|_| UpdateError::ProviderFailed)?;
+        if state.blocked || state.engine_users > 0 || active_processes > 0 {
+            return Err(UpdateError::Busy);
+        }
+        state.blocked = true;
+        Ok(MaintenanceLease {
+            barrier: self.clone(),
+        })
+    }
+}
+
+impl Drop for EngineUseLease {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.barrier.state.lock() {
+            state.engine_users = state.engine_users.saturating_sub(1);
+        }
+    }
+}
+
+impl Drop for MaintenanceLease {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.barrier.state.lock() {
+            state.blocked = false;
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct SchedulerRuntime {
@@ -37,24 +105,62 @@ struct RuntimeInner {
     database_writer: Mutex<()>,
     dispatcher: Mutex<()>,
     active: Mutex<HashMap<String, Sender<ControlIntent>>>,
+    maintenance: Arc<MaintenanceBarrier>,
+    app_updates: Option<Arc<dyn ApplicationUpdateProvider>>,
+    package_updates: Option<Arc<dyn PackageUpdateProvider>>,
 }
 
 impl SchedulerRuntime {
     pub fn new(database_path: PathBuf, output_directory: PathBuf) -> Result<Self, SchedulerError> {
-        let discovery = BinaryDiscovery::new(engine_probe_directory(&database_path));
-        Self::new_with_dependencies(
+        let working_directory = engine_probe_directory(&database_path);
+        let discovery = BinaryDiscovery::new(working_directory.clone());
+        let app_updates = HttpReleaseSource::new().ok().map(|source| {
+            Arc::new(AppReleaseChecker::new(source)) as Arc<dyn ApplicationUpdateProvider>
+        });
+        let package_updates = discover_homebrew().and_then(|brew| {
+            HttpFormulaSource::new().ok().map(|formulas| {
+                Arc::new(HomebrewUpdateProvider::new(
+                    brew,
+                    working_directory,
+                    formulas,
+                    SystemUpdateCommandRunner::default(),
+                )) as Arc<dyn PackageUpdateProvider>
+            })
+        });
+        Self::new_with_update_dependencies(
             database_path,
             output_directory,
             Arc::new(YtDlpExecutor::from_discovery(discovery)),
             Arc::new(SystemProcessSpawner),
+            app_updates,
+            package_updates,
         )
     }
 
+    #[cfg(test)]
     fn new_with_dependencies(
         database_path: PathBuf,
         output_directory: PathBuf,
         engines: Arc<dyn EngineExecutor>,
         process_spawner: Arc<dyn ProcessSpawner>,
+    ) -> Result<Self, SchedulerError> {
+        Self::new_with_update_dependencies(
+            database_path,
+            output_directory,
+            engines,
+            process_spawner,
+            None,
+            None,
+        )
+    }
+
+    fn new_with_update_dependencies(
+        database_path: PathBuf,
+        output_directory: PathBuf,
+        engines: Arc<dyn EngineExecutor>,
+        process_spawner: Arc<dyn ProcessSpawner>,
+        app_updates: Option<Arc<dyn ApplicationUpdateProvider>>,
+        package_updates: Option<Arc<dyn PackageUpdateProvider>>,
     ) -> Result<Self, SchedulerError> {
         let connection = storage::open_database(&database_path)?;
         storage::recover_interrupted(&connection)?;
@@ -78,12 +184,154 @@ impl SchedulerRuntime {
                 database_writer: Mutex::new(()),
                 dispatcher: Mutex::new(()),
                 active: Mutex::new(HashMap::new()),
+                maintenance: Arc::new(MaintenanceBarrier::default()),
+                app_updates,
+                package_updates,
             }),
         })
     }
 
     pub fn engine_status(&self) -> EngineStatus {
         self.inner.engines.status()
+    }
+
+    pub fn check_updates(&self) -> UpdateStatus {
+        let engines = self.engine_status();
+        let app = match &self.inner.app_updates {
+            Some(provider) => match provider.check(&engines.app_version) {
+                Ok(Some(release)) => ComponentUpdate {
+                    component: UpdateComponent::JiveFetch,
+                    state: UpdateState::Available,
+                    current_version: Some(engines.app_version.clone()),
+                    latest_version: Some(release.version),
+                    provider: Some("github".to_string()),
+                    can_auto_update: false,
+                    error_code: None,
+                },
+                Ok(None) => current_update(UpdateComponent::JiveFetch, engines.app_version.clone()),
+                Err(error) => failed_update(
+                    UpdateComponent::JiveFetch,
+                    Some(engines.app_version.clone()),
+                    &error,
+                ),
+            },
+            None => unavailable_update(
+                UpdateComponent::JiveFetch,
+                Some(engines.app_version.clone()),
+            ),
+        };
+
+        let installations = self.inner.engines.installations();
+        let yt_dlp = self.check_engine_update(
+            UpdateComponent::YtDlp,
+            engines.yt_dlp.version.clone(),
+            &installations,
+        );
+        let ffmpeg = self.check_engine_update(
+            UpdateComponent::Ffmpeg,
+            engines.ffmpeg.version.clone(),
+            &installations,
+        );
+        UpdateStatus {
+            app,
+            yt_dlp,
+            ffmpeg,
+        }
+    }
+
+    fn check_engine_update(
+        &self,
+        component: UpdateComponent,
+        current_version: Option<String>,
+        installations: &[crate::update::EngineInstallation],
+    ) -> ComponentUpdate {
+        let Some(installation) = installations
+            .iter()
+            .find(|installation| installation.component == component)
+        else {
+            return unavailable_update(component, current_version);
+        };
+        let Some(provider) = &self.inner.package_updates else {
+            return unavailable_update(component, current_version);
+        };
+        match provider.check(installation) {
+            Ok(Some(update)) => ComponentUpdate {
+                component,
+                state: UpdateState::Available,
+                current_version: Some(update.current_version),
+                latest_version: Some(update.latest_version),
+                provider: Some(update.provider),
+                can_auto_update: true,
+                error_code: None,
+            },
+            Ok(None) => current_update(component, installation.version.clone()),
+            Err(error) => failed_update(component, current_version, &error),
+        }
+    }
+
+    pub fn update_engine(
+        &self,
+        component: UpdateComponent,
+    ) -> Result<ComponentUpdate, SchedulerError> {
+        if component == UpdateComponent::JiveFetch {
+            return Err(UpdateError::ProviderMismatch.into());
+        }
+        let active_count = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| SchedulerError::StatePoisoned)?
+            .len();
+        let maintenance = self.inner.maintenance.begin_maintenance(active_count)?;
+        if let Some(provider) = &self.inner.package_updates {
+            provider.prepare();
+        }
+        let result = (|| {
+            let provider = self
+                .inner
+                .package_updates
+                .as_ref()
+                .ok_or(UpdateError::ProviderUnavailable)?;
+            let installation = self
+                .inner
+                .engines
+                .installations()
+                .into_iter()
+                .find(|installation| installation.component == component)
+                .ok_or(UpdateError::ProviderUnavailable)?;
+            let Some(update) = provider.check(&installation)? else {
+                return Ok(current_update(component, installation.version));
+            };
+            provider.upgrade(&update)?;
+            let refreshed = self.inner.engines.refresh();
+            let refreshed_version = match component {
+                UpdateComponent::YtDlp => refreshed.yt_dlp.version,
+                UpdateComponent::Ffmpeg => refreshed.ffmpeg.version,
+                UpdateComponent::JiveFetch => None,
+            }
+            .ok_or(UpdateError::ProviderFailed)?;
+            if compare_homebrew_versions(&refreshed_version, &update.latest_version)?.is_lt() {
+                return Err(UpdateError::ProviderFailed.into());
+            }
+            Ok(ComponentUpdate {
+                component,
+                state: UpdateState::Updated,
+                current_version: Some(refreshed_version.clone()),
+                latest_version: Some(refreshed_version),
+                provider: Some(update.provider),
+                can_auto_update: false,
+                error_code: None,
+            })
+        })();
+        drop(maintenance);
+        self.kick();
+        result
+    }
+
+    pub fn cancel_update(&self) {
+        if let Some(provider) = &self.inner.package_updates {
+            provider.cancel();
+        }
     }
 
     pub fn settings(&self) -> Result<AppSettings, SchedulerError> {
@@ -145,6 +393,7 @@ impl SchedulerRuntime {
     }
 
     pub fn probe_formats(&self, url: &str) -> Result<MediaProbe, SchedulerError> {
+        let _engine_use = self.inner.maintenance.enter_engine_use()?;
         let settings = self.settings()?;
         Ok(self.inner.engines.probe_formats(
             url,
@@ -234,6 +483,7 @@ impl SchedulerRuntime {
     }
 
     pub fn shutdown(&self) {
+        self.cancel_update();
         let controls = match self.with_database_mut(storage::prepare_shutdown) {
             Ok(controls) => controls,
             Err(_) => return,
@@ -272,6 +522,10 @@ impl SchedulerRuntime {
             return;
         };
         loop {
+            let _engine_use = match self.inner.maintenance.enter_engine_use() {
+                Ok(lease) => lease,
+                Err(_) => return,
+            };
             let active_count = match self.inner.active.lock() {
                 Ok(active) => active.len(),
                 Err(_) => return,
@@ -342,6 +596,49 @@ impl SchedulerRuntime {
             .map_err(|_| SchedulerError::StatePoisoned)?;
         let mut connection = storage::open_database(&self.inner.database_path)?;
         Ok(operation(&mut connection)?)
+    }
+}
+
+fn current_update(component: UpdateComponent, version: String) -> ComponentUpdate {
+    ComponentUpdate {
+        component,
+        state: UpdateState::Current,
+        current_version: Some(version.clone()),
+        latest_version: Some(version),
+        provider: None,
+        can_auto_update: false,
+        error_code: None,
+    }
+}
+
+fn unavailable_update(
+    component: UpdateComponent,
+    current_version: Option<String>,
+) -> ComponentUpdate {
+    ComponentUpdate {
+        component,
+        state: UpdateState::Unavailable,
+        current_version,
+        latest_version: None,
+        provider: None,
+        can_auto_update: false,
+        error_code: Some(UserErrorCode::UpdateUnavailable.as_str().to_string()),
+    }
+}
+
+fn failed_update(
+    component: UpdateComponent,
+    current_version: Option<String>,
+    error: &UpdateError,
+) -> ComponentUpdate {
+    ComponentUpdate {
+        component,
+        state: UpdateState::Error,
+        current_version,
+        latest_version: None,
+        provider: None,
+        can_auto_update: false,
+        error_code: Some(error.user_code().as_str().to_string()),
     }
 }
 
@@ -794,11 +1091,18 @@ impl ProgressAccumulator {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, io, path::PathBuf, sync::Arc};
+    use std::{
+        fs, io,
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+    };
 
     use super::{
         engine_probe_directory, per_attempt_speed_limit, reconcile_completed_output_sizes,
-        ProgressAccumulator, SchedulerRuntime,
+        MaintenanceBarrier, ProgressAccumulator, SchedulerRuntime,
     };
     use crate::{
         engine::{DownloadComponent, EngineExecutor, ExecutionPlan},
@@ -806,6 +1110,10 @@ mod tests {
         model::{AppSettings, BrowserCookieSource, EngineInfo, EngineStatus, MediaProbe},
         process_supervisor::{OwnedProcess, ProcessSpawner},
         storage,
+        update::{
+            AppRelease, ApplicationUpdateProvider, ComponentUpdate, EngineInstallation,
+            PackageUpdateProvider, ProviderUpdate, UpdateComponent, UpdateError, UpdateState,
+        },
     };
 
     struct FakeEngine;
@@ -858,6 +1166,103 @@ mod tests {
             _working_directory: &std::path::Path,
         ) -> io::Result<Box<dyn OwnedProcess>> {
             Err(io::Error::other("no process expected"))
+        }
+    }
+
+    struct FakeApplicationUpdates;
+
+    impl ApplicationUpdateProvider for FakeApplicationUpdates {
+        fn check(&self, _current: &str) -> Result<Option<AppRelease>, UpdateError> {
+            Ok(Some(AppRelease {
+                version: "0.5.0".to_string(),
+                published_at: "2026-12-02T00:00:00Z".to_string(),
+                release_url: "https://github.com/shurrman/jivefetch/releases/tag/v0.5.0"
+                    .to_string(),
+            }))
+        }
+    }
+
+    struct RefreshableEngine {
+        upgraded: Arc<AtomicBool>,
+    }
+
+    impl EngineExecutor for RefreshableEngine {
+        fn status(&self) -> EngineStatus {
+            let version = if self.upgraded.load(Ordering::SeqCst) {
+                "2026.12.01"
+            } else {
+                "2026.11.23"
+            };
+            EngineStatus {
+                app_version: "0.4.2".to_string(),
+                ready: true,
+                yt_dlp: EngineInfo {
+                    available: true,
+                    version: Some(version.to_string()),
+                },
+                ffmpeg: EngineInfo {
+                    available: true,
+                    version: Some("8.1.2".to_string()),
+                },
+            }
+        }
+
+        fn installations(&self) -> Vec<EngineInstallation> {
+            vec![EngineInstallation {
+                component: UpdateComponent::YtDlp,
+                executable: PathBuf::from("/opt/homebrew/bin/yt-dlp"),
+                version: self.status().yt_dlp.version.unwrap(),
+            }]
+        }
+
+        fn refresh(&self) -> EngineStatus {
+            self.status()
+        }
+
+        fn download_plan(
+            &self,
+            _url: &str,
+            _output_directory: &std::path::Path,
+            _speed_limit_bytes_per_second: Option<u64>,
+            _browser_for_cookies: Option<BrowserCookieSource>,
+            _format_selector: Option<&str>,
+            _artifact_key: Option<&str>,
+        ) -> Result<ExecutionPlan, EngineError> {
+            unreachable!("no task is dispatched by this test")
+        }
+
+        fn probe_formats(
+            &self,
+            _url: &str,
+            _output_directory: &std::path::Path,
+            _browser_for_cookies: Option<BrowserCookieSource>,
+        ) -> Result<MediaProbe, EngineError> {
+            unreachable!("no probe is requested by this test")
+        }
+    }
+
+    struct FakePackageUpdates {
+        upgraded: Arc<AtomicBool>,
+    }
+
+    impl PackageUpdateProvider for FakePackageUpdates {
+        fn check(
+            &self,
+            installation: &EngineInstallation,
+        ) -> Result<Option<ProviderUpdate>, UpdateError> {
+            Ok(
+                (installation.version != "2026.12.01").then(|| ProviderUpdate {
+                    component: installation.component,
+                    current_version: installation.version.clone(),
+                    latest_version: "2026.12.01".to_string(),
+                    provider: "homebrew".to_string(),
+                }),
+            )
+        }
+
+        fn upgrade(&self, _update: &ProviderUpdate) -> Result<(), UpdateError> {
+            self.upgraded.store(true, Ordering::SeqCst);
+            Ok(())
         }
     }
 
@@ -917,6 +1322,60 @@ mod tests {
         )
         .unwrap();
         assert!(runtime.engine_status().ready);
+    }
+
+    #[test]
+    fn maintenance_barrier_is_atomic_for_probes_dispatch_and_repeated_updates() {
+        let barrier = Arc::new(MaintenanceBarrier::default());
+        let probe = barrier.enter_engine_use().unwrap();
+        assert!(barrier.begin_maintenance(0).is_err());
+        drop(probe);
+
+        let maintenance = barrier.begin_maintenance(0).unwrap();
+        assert!(barrier.enter_engine_use().is_err());
+        assert!(barrier.begin_maintenance(0).is_err());
+        drop(maintenance);
+
+        assert!(barrier.enter_engine_use().is_ok());
+        assert!(barrier.begin_maintenance(1).is_err());
+    }
+
+    #[test]
+    fn update_coordinator_checks_upgrades_and_rediscovers_engines() {
+        let directory = tempfile::tempdir().unwrap();
+        let upgraded = Arc::new(AtomicBool::new(false));
+        let runtime = SchedulerRuntime::new_with_update_dependencies(
+            directory.path().join("queue.sqlite3"),
+            directory.path().join("output"),
+            Arc::new(RefreshableEngine {
+                upgraded: upgraded.clone(),
+            }),
+            Arc::new(FakeSpawner),
+            Some(Arc::new(FakeApplicationUpdates)),
+            Some(Arc::new(FakePackageUpdates {
+                upgraded: upgraded.clone(),
+            })),
+        )
+        .unwrap();
+
+        let status = runtime.check_updates();
+        assert_eq!(status.app.state, UpdateState::Available);
+        assert_eq!(status.yt_dlp.state, UpdateState::Available);
+        assert_eq!(status.ffmpeg.state, UpdateState::Unavailable);
+
+        assert_eq!(
+            runtime.update_engine(UpdateComponent::YtDlp).unwrap(),
+            ComponentUpdate {
+                component: UpdateComponent::YtDlp,
+                state: UpdateState::Updated,
+                current_version: Some("2026.12.01".to_string()),
+                latest_version: Some("2026.12.01".to_string()),
+                provider: Some("homebrew".to_string()),
+                can_auto_update: false,
+                error_code: None,
+            }
+        );
+        assert!(upgraded.load(Ordering::SeqCst));
     }
 
     #[test]

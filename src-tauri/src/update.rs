@@ -5,6 +5,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering as AtomicOrdering},
     thread,
     time::{Duration, Instant},
 };
@@ -17,7 +18,10 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::process_supervisor::{OutputStream, SupervisedProcess};
+use crate::{
+    error::{UserErrorCode, UserFacingError},
+    process_supervisor::{OutputStream, SupervisedProcess},
+};
 
 pub const APP_RELEASE_METADATA_URL: &str = "https://shurrman.github.io/jivefetch/latest.json";
 const APP_RELEASE_PREFIX: &str = "https://github.com/shurrman/jivefetch/releases/tag/v";
@@ -86,6 +90,8 @@ pub struct ReleaseDocument {
 
 #[derive(Debug, Error)]
 pub enum UpdateError {
+    #[error("an engine update cannot start while engines are in use")]
+    Busy,
     #[error("release metadata request failed")]
     Request,
     #[error("release metadata is too large")]
@@ -104,6 +110,21 @@ pub enum UpdateError {
     ProviderFailed,
     #[error("package update timed out")]
     ProviderTimedOut,
+}
+
+impl UserFacingError for UpdateError {
+    fn user_code(&self) -> UserErrorCode {
+        match self {
+            Self::Busy => UserErrorCode::UpdateBusy,
+            Self::ProviderUnavailable | Self::ProviderMismatch => UserErrorCode::UpdateUnavailable,
+            Self::ProviderTimedOut => UserErrorCode::UpdateTimedOut,
+            Self::ResponseTooLarge
+            | Self::InvalidMetadata
+            | Self::InvalidVersion
+            | Self::ProviderInvalidData => UserErrorCode::UpdateInvalidMetadata,
+            Self::Request | Self::ProviderFailed => UserErrorCode::UpdateFailed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,17 +196,26 @@ pub struct CommandResult {
 }
 
 pub trait UpdateCommandRunner: Send + Sync {
+    fn prepare(&self) {}
+
     fn run(
         &self,
         command: &UpdateCommand,
         working_directory: &Path,
     ) -> Result<CommandResult, UpdateError>;
+    fn cancel(&self) {}
 }
 
 #[derive(Debug, Default)]
-pub struct SystemUpdateCommandRunner;
+pub struct SystemUpdateCommandRunner {
+    cancelled: AtomicBool,
+}
 
 impl UpdateCommandRunner for SystemUpdateCommandRunner {
+    fn prepare(&self) {
+        self.cancelled.store(false, AtomicOrdering::SeqCst);
+    }
+
     fn run(
         &self,
         command: &UpdateCommand,
@@ -204,6 +234,10 @@ impl UpdateCommandRunner for SystemUpdateCommandRunner {
         let mut stdout = String::new();
         let mut stderr = String::new();
         loop {
+            if self.cancelled.load(AtomicOrdering::SeqCst) {
+                let _ = process.terminate_owned_tree(Duration::from_secs(3));
+                return Err(UpdateError::ProviderFailed);
+            }
             append_bounded_output(&process, &mut stdout, &mut stderr);
             match process.try_wait() {
                 Ok(Some(status)) => {
@@ -225,6 +259,10 @@ impl UpdateCommandRunner for SystemUpdateCommandRunner {
                 Err(_) => return Err(UpdateError::ProviderFailed),
             }
         }
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, AtomicOrdering::SeqCst);
     }
 }
 
@@ -337,11 +375,14 @@ fn parse_formula_response(body: &[u8]) -> Result<String, UpdateError> {
 }
 
 pub trait PackageUpdateProvider: Send + Sync {
+    fn prepare(&self) {}
+
     fn check(
         &self,
         installation: &EngineInstallation,
     ) -> Result<Option<ProviderUpdate>, UpdateError>;
     fn upgrade(&self, update: &ProviderUpdate) -> Result<(), UpdateError>;
+    fn cancel(&self) {}
 }
 
 pub struct HomebrewUpdateProvider<S, R> {
@@ -367,6 +408,10 @@ where
     S: FormulaSource,
     R: UpdateCommandRunner,
 {
+    fn prepare(&self) {
+        self.commands.prepare();
+    }
+
     fn check(
         &self,
         installation: &EngineInstallation,
@@ -402,6 +447,10 @@ where
             &self.working_directory,
         )?;
         Ok(())
+    }
+
+    fn cancel(&self) {
+        self.commands.cancel();
     }
 }
 
@@ -512,6 +561,10 @@ pub struct AppReleaseChecker<S> {
     source: S,
 }
 
+pub trait ApplicationUpdateProvider: Send + Sync {
+    fn check(&self, current: &str) -> Result<Option<AppRelease>, UpdateError>;
+}
+
 impl<S> AppReleaseChecker<S>
 where
     S: ReleaseSource,
@@ -540,6 +593,15 @@ where
             version: document.version,
             published_at: document.published_at,
         }))
+    }
+}
+
+impl<S> ApplicationUpdateProvider for AppReleaseChecker<S>
+where
+    S: ReleaseSource,
+{
+    fn check(&self, current: &str) -> Result<Option<AppRelease>, UpdateError> {
+        AppReleaseChecker::check(self, current)
     }
 }
 
@@ -775,7 +837,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn system_update_runner_bounds_output_and_times_out_owned_processes() {
-        let runner = SystemUpdateCommandRunner;
+        let runner = SystemUpdateCommandRunner::default();
         let output_command = UpdateCommand {
             executable: PathBuf::from("/bin/sh"),
             arguments: vec![
@@ -801,5 +863,15 @@ mod tests {
             runner.run(&timeout_command, std::path::Path::new("/tmp")),
             Err(UpdateError::ProviderTimedOut)
         ));
+
+        runner.cancel();
+        assert!(matches!(
+            runner.run(&output_command, std::path::Path::new("/tmp")),
+            Err(UpdateError::ProviderFailed)
+        ));
+        runner.prepare();
+        assert!(runner
+            .run(&output_command, std::path::Path::new("/tmp"))
+            .is_ok());
     }
 }

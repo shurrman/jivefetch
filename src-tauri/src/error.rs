@@ -41,6 +41,11 @@ pub enum UserErrorCode {
     ProbeTimedOut,
     ProbeOutputInvalid,
     NoFormats,
+    UpdateBusy,
+    UpdateUnavailable,
+    UpdateFailed,
+    UpdateTimedOut,
+    UpdateInvalidMetadata,
 }
 
 impl UserErrorCode {
@@ -83,6 +88,11 @@ impl UserErrorCode {
             Self::ProbeTimedOut => "probeTimedOut",
             Self::ProbeOutputInvalid => "probeOutputInvalid",
             Self::NoFormats => "noFormats",
+            Self::UpdateBusy => "updateBusy",
+            Self::UpdateUnavailable => "updateUnavailable",
+            Self::UpdateFailed => "updateFailed",
+            Self::UpdateTimedOut => "updateTimedOut",
+            Self::UpdateInvalidMetadata => "updateInvalidMetadata",
         }
     }
 }
@@ -212,6 +222,8 @@ pub enum SchedulerError {
     ArtifactDeletion(#[source] io::Error),
     #[error("blocking scheduler operation could not be joined")]
     JoinFailed,
+    #[error(transparent)]
+    Update(#[from] crate::update::UpdateError),
 }
 
 impl UserFacingError for SchedulerError {
@@ -223,6 +235,7 @@ impl UserFacingError for SchedulerError {
             Self::StatePoisoned | Self::JoinFailed => UserErrorCode::Scheduler,
             Self::OutputDirectory(_) => UserErrorCode::OutputDirectory,
             Self::ArtifactDeletion(_) => UserErrorCode::ArtifactDeleteFailed,
+            Self::Update(error) => error.user_code(),
         }
     }
 }
