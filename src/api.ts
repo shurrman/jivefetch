@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { AppSettings, EngineStatus, MediaProbe, QueueTask, TaskAction } from "./types";
+import type {
+  AppSettings,
+  ComponentUpdate,
+  EngineStatus,
+  MediaProbe,
+  QueueTask,
+  TaskAction,
+  UpdateComponent,
+  UpdateStatus,
+} from "./types";
 
 export function listTasks(): Promise<QueueTask[]> {
   return invoke<QueueTask[]>("list_tasks");
@@ -8,6 +17,22 @@ export function listTasks(): Promise<QueueTask[]> {
 
 export function getEngineStatus(): Promise<EngineStatus> {
   return invoke<EngineStatus>("engine_status");
+}
+
+export function checkForUpdates(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("check_updates");
+}
+
+export function installEngineUpdate(component: UpdateComponent): Promise<ComponentUpdate> {
+  return invoke<ComponentUpdate>("update_engine", { component });
+}
+
+export function openAppRelease(version: string): Promise<void> {
+  return invoke<void>("open_app_release", { version });
+}
+
+export function restartApplication(): Promise<void> {
+  return invoke<void>("restart_application");
 }
 
 export function getSettings(): Promise<AppSettings> {

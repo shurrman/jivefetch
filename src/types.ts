@@ -44,6 +44,33 @@ export interface EngineStatus {
   ffmpeg: EngineInfo;
 }
 
+export type UpdateComponent = "jiveFetch" | "ytDlp" | "ffmpeg";
+
+export type UpdateState =
+  | "checking"
+  | "current"
+  | "available"
+  | "updating"
+  | "updated"
+  | "unavailable"
+  | "error";
+
+export interface ComponentUpdate {
+  component: UpdateComponent;
+  state: UpdateState;
+  currentVersion: string | null;
+  latestVersion: string | null;
+  provider: string | null;
+  canAutoUpdate: boolean;
+  errorCode: string | null;
+}
+
+export interface UpdateStatus {
+  app: ComponentUpdate;
+  ytDlp: ComponentUpdate;
+  ffmpeg: ComponentUpdate;
+}
+
 export interface AppSettings {
   concurrency: number;
   speedLimitBytesPerSecond: number | null;

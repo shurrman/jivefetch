@@ -11,17 +11,24 @@ import {
 import {
   actOnTask,
   addTask,
+  checkForUpdates,
   getEngineStatus,
   getSettings,
   listTasks,
+  installEngineUpdate,
+  openAppRelease,
   openOutput,
   probeMedia,
   removeTask,
+  restartApplication,
   updateSettings,
 } from "./api";
 import { type Language, type TranslationKey, useI18n } from "./i18n";
+import { UpdatePill } from "./UpdatePill";
+import { confirmApplicationUpdate, confirmEngineUpdate } from "./updateFlow";
 import type {
   AppSettings,
+  ComponentUpdate,
   EngineStatus,
   MediaFormat,
   MediaProbe,
@@ -29,6 +36,9 @@ import type {
   TaskAction,
   TaskState,
   Theme,
+  UpdateComponent,
+  UpdateState,
+  UpdateStatus,
 } from "./types";
 
 const localeByLanguage: Record<Language, string> = {
@@ -74,6 +84,11 @@ const backendErrorKeys: Record<string, TranslationKey> = {
   probeTimedOut: "probeTimedOut",
   probeOutputInvalid: "probeOutputInvalid",
   noFormats: "noFormats",
+  updateBusy: "updateBusy",
+  updateUnavailable: "updateUnavailable",
+  updateFailed: "updateFailed",
+  updateTimedOut: "updateTimedOut",
+  updateInvalidMetadata: "updateInvalidMetadata",
   databaseTooNew: "databaseTooNew",
   interruptedAfterRestart: "interruptedAfterRestart",
 };
@@ -113,6 +128,40 @@ function storedTheme(): Theme {
 function errorKeyForReason(reason: unknown): TranslationKey {
   const code = typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "";
   return backendErrorKeys[code] ?? "unexpectedError";
+}
+
+function errorCodeForReason(reason: unknown): string {
+  return typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "updateFailed";
+}
+
+function updateState(
+  component: UpdateComponent,
+  currentVersion: string | null,
+  state: UpdateState,
+  errorCode: string | null = null,
+): ComponentUpdate {
+  return {
+    component,
+    state,
+    currentVersion,
+    latestVersion: currentVersion,
+    provider: null,
+    canAutoUpdate: false,
+    errorCode,
+  };
+}
+
+function replaceUpdate(status: UpdateStatus, next: ComponentUpdate): UpdateStatus {
+  if (next.component === "jiveFetch") return { ...status, app: next };
+  if (next.component === "ytDlp") return { ...status, ytDlp: next };
+  return { ...status, ffmpeg: next };
+}
+
+function interpolate(template: string, values: Record<string, string>): string {
+  return Object.entries(values).reduce(
+    (message, [key, value]) => message.replaceAll(`{${key}}`, value),
+    template,
+  );
 }
 
 function stateClass(task: QueueTask) {
@@ -185,6 +234,7 @@ export default function App() {
   const locale = localeByLanguage[language];
   const [tasks, setTasks] = useState<QueueTask[]>([]);
   const [engines, setEngines] = useState<EngineStatus | null>(null);
+  const [updates, setUpdates] = useState<UpdateStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [theme, setThemeState] = useState<Theme>(storedTheme);
   const [customConcurrencyMode, setCustomConcurrencyMode] = useState(false);
@@ -201,6 +251,7 @@ export default function App() {
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [error, setError] = useState<TranslationKey | null>(null);
   const pollInFlight = useRef(false);
+  const updateCheckStarted = useRef(false);
 
   const refreshTasks = useCallback(async (surfaceError = false) => {
     if (pollInFlight.current) return;
@@ -238,11 +289,35 @@ export default function App() {
     }
   }, []);
 
+  const refreshUpdates = useCallback(async () => {
+    setUpdates((current) => ({
+      app: updateState("jiveFetch", current?.app.currentVersion ?? engines?.appVersion ?? null, "checking"),
+      ytDlp: updateState("ytDlp", current?.ytDlp.currentVersion ?? engines?.ytDlp.version ?? null, "checking"),
+      ffmpeg: updateState("ffmpeg", current?.ffmpeg.currentVersion ?? engines?.ffmpeg.version ?? null, "checking"),
+    }));
+    try {
+      setUpdates(await checkForUpdates());
+    } catch (reason) {
+      const code = errorCodeForReason(reason);
+      setUpdates({
+        app: updateState("jiveFetch", engines?.appVersion ?? null, "error", code),
+        ytDlp: updateState("ytDlp", engines?.ytDlp.version ?? null, "error", code),
+        ffmpeg: updateState("ffmpeg", engines?.ffmpeg.version ?? null, "error", code),
+      });
+    }
+  }, [engines]);
+
   useEffect(() => {
     void reload();
     const timer = window.setInterval(() => void refreshTasks(false), 5000);
     return () => window.clearInterval(timer);
   }, [refreshTasks, reload]);
+
+  useEffect(() => {
+    if (updateCheckStarted.current) return;
+    updateCheckStarted.current = true;
+    void refreshUpdates();
+  }, [refreshUpdates]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -395,6 +470,58 @@ export default function App() {
     }
   };
 
+  const confirmUpdate = (message: string, title: string) => ask(message, {
+    title,
+    kind: "warning",
+    okLabel: t("continueUpdate"),
+    cancelLabel: t("cancelUpdate"),
+  });
+
+  const runUpdate = async (componentUpdate: ComponentUpdate) => {
+    try {
+      if (componentUpdate.component === "jiveFetch") {
+        await confirmApplicationUpdate(componentUpdate, confirmUpdate, openAppRelease, {
+          question: t("appUpdateQuestion"),
+          title: t("appUpdateTitle"),
+        });
+        return;
+      }
+
+      if (!updates) return;
+      setUpdates((current) => current
+        ? replaceUpdate(current, { ...componentUpdate, state: "updating", errorCode: null })
+        : current);
+      const engineName = componentUpdate.component === "ytDlp" ? "yt-dlp" : "FFmpeg";
+      const installed = await confirmEngineUpdate(
+        componentUpdate,
+        confirmUpdate,
+        async (component) => {
+          const installed = await installEngineUpdate(component);
+          setUpdates((current) => current ? replaceUpdate(current, installed) : current);
+          setEngines(await getEngineStatus());
+          return installed;
+        },
+        restartApplication,
+        {
+          question: interpolate(t("engineUpdateQuestion"), {
+            engine: engineName,
+            current: componentUpdate.currentVersion ?? "—",
+            latest: componentUpdate.latestVersion ?? "—",
+          }),
+          title: t("engineUpdateTitle"),
+          restartQuestion: t("restartAfterUpdate"),
+          restartTitle: t("updateCompleteTitle"),
+        },
+      );
+      if (!installed) {
+        setUpdates((current) => current ? replaceUpdate(current, componentUpdate) : current);
+      }
+    } catch (reason) {
+      const failed = { ...componentUpdate, state: "error" as const, errorCode: errorCodeForReason(reason) };
+      setUpdates((current) => current ? replaceUpdate(current, failed) : current);
+    }
+  };
+
   const concurrencyValue = !customConcurrencyMode && settings && settings.concurrency <= 10
     ? String(settings.concurrency)
     : "custom";
@@ -418,6 +545,9 @@ export default function App() {
   const canStopContextTask = contextTask
     ? ["queued", "starting", "downloading", "postprocessing", "pausing", "paused"].includes(contextTask.state)
     : false;
+  const appUpdate = updates?.app ?? updateState("jiveFetch", engines?.appVersion ?? null, "checking");
+  const ytDlpUpdate = updates?.ytDlp ?? updateState("ytDlp", engines?.ytDlp.version ?? null, "checking");
+  const ffmpegUpdate = updates?.ffmpeg ?? updateState("ffmpeg", engines?.ffmpeg.version ?? null, "checking");
 
   return (
     <main className="app-shell">
@@ -434,9 +564,9 @@ export default function App() {
           </div>
         </div>
         <div className="engine-summary" aria-label={t("versionSummary")}>
-          <span>JiveFetch <strong>{engines?.appVersion ?? "—"}</strong></span>
-          <span>yt-dlp <strong>{versionLabel(engines?.ytDlp.version ?? null, engines?.ytDlp.available ?? false, t("available"), t("missing"))}</strong></span>
-          <span>FFmpeg <strong>{versionLabel(engines?.ffmpeg.version ?? null, engines?.ffmpeg.available ?? false, t("available"), t("missing"))}</strong></span>
+          <UpdatePill label="JiveFetch" update={appUpdate} fallbackVersion={engines?.appVersion ?? "—"} onUpdate={() => void runUpdate(appUpdate)} onRetry={() => void refreshUpdates()} />
+          <UpdatePill label="yt-dlp" update={ytDlpUpdate} fallbackVersion={versionLabel(engines?.ytDlp.version ?? null, engines?.ytDlp.available ?? false, t("available"), t("missing"))} onUpdate={() => void runUpdate(ytDlpUpdate)} onRetry={() => void refreshUpdates()} />
+          <UpdatePill label="FFmpeg" update={ffmpegUpdate} fallbackVersion={versionLabel(engines?.ffmpeg.version ?? null, engines?.ffmpeg.available ?? false, t("available"), t("missing"))} onUpdate={() => void runUpdate(ffmpegUpdate)} onRetry={() => void refreshUpdates()} />
         </div>
       </header>
 

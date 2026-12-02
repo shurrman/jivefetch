@@ -181,7 +181,10 @@ input:disabled {
   gap: 7px;
 }
 
-.engine-summary span {
+.engine-summary > .update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -190,10 +193,38 @@ input:disabled {
   font-size: 11px;
 }
 
-.engine-summary strong {
+.update-pill strong {
   margin-left: 4px;
   color: var(--text);
   font-weight: 750;
+}
+
+.update-pill-action,
+.update-pill-retry {
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.update-pill-action {
+  color: #fff;
+  background: var(--success);
+}
+
+.update-pill-action:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.update-pill-retry {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+.update-pill[data-update-state="error"] {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
 }
 
 .control-strip {

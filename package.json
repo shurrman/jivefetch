@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "vitest",
     "check": "npm run build && npm run check:docs && npm run check:release-notes && npm run check:secrets",
     "check:docs": "node scripts/check-docs.mjs",
     "check:release-notes": "node scripts/render-release-notes.mjs docs/releases/v0.4.2.md shurrman/jivefetch v0.4.2 --check",
@@ -23,10 +24,15 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.4",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
-    "vite": "^8.2.2"
+    "vite": "^8.2.2",
+    "vitest": "^5.1.2"
   }
 }

@@ -302,26 +302,28 @@ impl SchedulerRuntime {
             let Some(update) = provider.check(&installation)? else {
                 return Ok(current_update(component, installation.version));
             };
-            provider.upgrade(&update)?;
+            let upgrade_result = provider.upgrade(&update);
             let refreshed = self.inner.engines.refresh();
             let refreshed_version = match component {
                 UpdateComponent::YtDlp => refreshed.yt_dlp.version,
                 UpdateComponent::Ffmpeg => refreshed.ffmpeg.version,
                 UpdateComponent::JiveFetch => None,
+            };
+            if let Some(refreshed_version) = refreshed_version {
+                if !compare_homebrew_versions(&refreshed_version, &update.latest_version)?.is_lt() {
+                    return Ok(ComponentUpdate {
+                        component,
+                        state: UpdateState::Updated,
+                        current_version: Some(refreshed_version.clone()),
+                        latest_version: Some(refreshed_version),
+                        provider: Some(update.provider),
+                        can_auto_update: false,
+                        error_code: None,
+                    });
+                }
             }
-            .ok_or(UpdateError::ProviderFailed)?;
-            if compare_homebrew_versions(&refreshed_version, &update.latest_version)?.is_lt() {
-                return Err(UpdateError::ProviderFailed.into());
-            }
-            Ok(ComponentUpdate {
-                component,
-                state: UpdateState::Updated,
-                current_version: Some(refreshed_version.clone()),
-                latest_version: Some(refreshed_version),
-                provider: Some(update.provider),
-                can_auto_update: false,
-                error_code: None,
-            })
+            upgrade_result?;
+            Err(UpdateError::ProviderFailed.into())
         })();
         drop(maintenance);
         self.kick();
@@ -1266,6 +1268,29 @@ mod tests {
         }
     }
 
+    struct FakePartialFailureUpdates {
+        upgraded: Arc<AtomicBool>,
+    }
+
+    impl PackageUpdateProvider for FakePartialFailureUpdates {
+        fn check(
+            &self,
+            installation: &EngineInstallation,
+        ) -> Result<Option<ProviderUpdate>, UpdateError> {
+            Ok(Some(ProviderUpdate {
+                component: installation.component,
+                current_version: installation.version.clone(),
+                latest_version: "2026.12.01".to_string(),
+                provider: "homebrew".to_string(),
+            }))
+        }
+
+        fn upgrade(&self, _update: &ProviderUpdate) -> Result<(), UpdateError> {
+            self.upgraded.store(true, Ordering::SeqCst);
+            Err(UpdateError::ProviderFailed)
+        }
+    }
+
     fn settings() -> AppSettings {
         AppSettings {
             concurrency: 2,
@@ -1376,6 +1401,29 @@ mod tests {
             }
         );
         assert!(upgraded.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn update_coordinator_reports_the_rediscovered_version_after_a_partial_provider_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let upgraded = Arc::new(AtomicBool::new(false));
+        let runtime = SchedulerRuntime::new_with_update_dependencies(
+            directory.path().join("queue.sqlite3"),
+            directory.path().join("output"),
+            Arc::new(RefreshableEngine {
+                upgraded: upgraded.clone(),
+            }),
+            Arc::new(FakeSpawner),
+            None,
+            Some(Arc::new(FakePartialFailureUpdates {
+                upgraded: upgraded.clone(),
+            })),
+        )
+        .unwrap();
+
+        let result = runtime.update_engine(UpdateComponent::YtDlp).unwrap();
+        assert_eq!(result.state, UpdateState::Updated);
+        assert_eq!(result.current_version.as_deref(), Some("2026.12.01"));
     }
 
     #[test]
